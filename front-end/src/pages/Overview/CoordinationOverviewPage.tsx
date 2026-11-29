@@ -197,7 +197,7 @@ export function CoordinationOverviewPage({ userName, onNavigate }: CoordinationO
     <div className="mx-auto flex min-h-full w-full max-w-7xl flex-col gap-5 px-5 py-6 sm:px-7 sm:py-7 lg:px-9">
       <header className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h2 className="text-3xl font-bold leading-tight tracking-[-0.04em] text-text sm:text-[32px]">Bom dia, {userName}.</h2>
+          <h2 className="text-3xl font-bold leading-tight tracking-[-0.04em] text-text sm:text-[32px]">Olá, {userName}.</h2>
           <p className="mt-1.5 text-sm text-text-muted">
             {scale ? `A escala de ${formatMonth(monthDate)} está ${scaleStatusLabel(scale.escala.status)}.` : `Acompanhe a equipe e prepare a escala de ${formatMonth(monthDate)}.`}
           </p>

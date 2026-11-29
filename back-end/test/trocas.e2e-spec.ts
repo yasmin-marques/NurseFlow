@@ -12,6 +12,10 @@ import { UsuariosService } from '../src/usuarios/usuarios.service';
 import { aplicarMigrations, criarSolicitacaoAceitaFixture, type BancoDeTeste, iniciarBanco } from './helpers';
 import { NotificacaoTroca } from '../src/escalas/schemas';
 import { TrocasService } from '../src/trocas/trocas.service';
+import { ExtrasService } from '../src/extras/extras.service';
+import { RestricoesService } from '../src/restricoes/restricoes.service';
+import { EscalasService } from '../src/escalas/escalas.service';
+import { JwtService } from '@nestjs/jwt';
 
 const SENHA = 'senha-de-teste-123';
 
@@ -45,6 +49,7 @@ describe('Trocas administrativas (e2e)', () => {
     const { AppModule } = await import('../src/app.module.js');
     const modulo = await Test.createTestingModule({ imports: [AppModule] }).compile();
     app = modulo.createNestApplication(); configurarApp(app); configurarSwagger(app); await app.init();
+    jest.useFakeTimers({ now: new Date('2026-11-01T10:00:00Z'), doNotFake: ['nextTick', 'setImmediate', 'clearImmediate', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'queueMicrotask', 'performance', 'hrtime'] });
     http = request(app.getHttpServer()); mongo = new mongoose.mongo.MongoClient(banco.uri);
     const usuarios = app.get(UsuariosService);
     const coord = await usuarios.criar({ nome: 'Coordenação', email: 'coord-trocas@nurseflow.com', cpf: '11144477735', senha: await AuthService.gerarHashSenha(SENHA), tipoUsuario: TipoUsuario.ADMINISTRADOR });
@@ -88,7 +93,7 @@ describe('Trocas administrativas (e2e)', () => {
     await http.get('/configuracoes?ano=2026&mes=11').set(auth(tokenCoord)).expect(200);
   });
 
-  afterAll(async () => { await mongo?.close(); await app?.close(); await banco?.parar(); });
+  afterAll(async () => { jest.useRealTimers(); await mongo?.close(); await app?.close(); await banco?.parar(); });
 
   it('protege as consultas e decisões com autenticação e perfil de Coordenação', async () => {
     const swagger = await http.get('/docs-json').expect(200);
@@ -338,6 +343,40 @@ describe('Trocas administrativas (e2e)', () => {
     expect(result.body.cobertura.depois).toEqual(result.body.cobertura.antes);
     expect(result.body.impedimentos.map((item: { codigo: string }) => item.codigo)).not.toContain('COBERTURA_AGRAVADA');
     await db.collection('setores').replaceOne({ _id: setor!._id }, setor!);
+  });
+
+  it('detalha cobertura técnica por subsetor ao validar uma troca', async () => {
+    const db = mongo.db();
+    const subsetorA = new mongoose.Types.ObjectId(), subsetorB = new mongoose.Types.ObjectId();
+    const profissional = await db.collection('profissionaisDaSaude').findOne({ _id: tecnicoAId });
+    const setor = await db.collection('setores').findOne({ _id: setorId });
+    const plantao = (await db.collection('profissionaisRelacionados').findOne({ _id: ids.vinculoA }))!.plantaoId;
+    const vinculoTecnico = new mongoose.Types.ObjectId();
+    await db.collection('subsetores').insertMany([
+      { _id: subsetorA, setorId, nome: 'Subsetor A', ativo: true, plantao24h: { tecnicos: 1 } },
+      { _id: subsetorB, setorId, nome: 'Subsetor B', ativo: true, plantao24h: { tecnicos: 1 } },
+    ]);
+    await db.collection('setores').updateOne({ _id: setorId }, { $set: { 'plantao24h.enfermeiros': 1, 'plantao24h.tecnicos': 2 } });
+    await db.collection('profissionaisDaSaude').updateOne({ _id: tecnicoAId }, { $set: { subsetorId: subsetorA } });
+    await db.collection('profissionaisRelacionados').insertOne({ _id: vinculoTecnico, plantaoId: plantao, profissionalId: tecnicoAId, funcao: 'tecnico', lideranca: false, origemCobertura: 'regular' });
+    try {
+      const troca = await criarSolicitacaoAceitaFixture(db, { ano: 2026, mes: 11,
+        solicitanteProfissionalId: ids.profissionalA, profissionalSolicitadoId: ids.profissionalB,
+        vinculoSolicitanteId: ids.vinculoA, vinculoSolicitadoId: ids.vinculoB });
+      const result = await http.get(`/trocas/${troca.id}/validacao`).set(auth(tokenCoord)).expect(200);
+      expect(result.body.cobertura.antes).toContainEqual(expect.objectContaining({
+        setorId: String(setorId), subsetorId: String(subsetorB), data: '2026-11-05', turno: 'diurno', funcao: 'tecnicos', faltam: 1,
+      }));
+      expect(result.body.cobertura.antes).not.toContainEqual(expect.objectContaining({
+        setorId: String(setorId), subsetorId: String(subsetorA), data: '2026-11-05', turno: 'diurno', funcao: 'tecnicos',
+      }));
+      expect(result.body.cobertura.depois).toEqual(result.body.cobertura.antes);
+    } finally {
+      await db.collection('profissionaisRelacionados').deleteOne({ _id: vinculoTecnico });
+      await db.collection('profissionaisDaSaude').replaceOne({ _id: tecnicoAId }, profissional!);
+      await db.collection('setores').replaceOne({ _id: setorId }, setor!);
+      await db.collection('subsetores').deleteMany({ _id: { $in: [subsetorA, subsetorB] } });
+    }
   });
 
   it('faz rollback integral quando falha uma etapa posterior à alteração dos vínculos', async () => {
@@ -656,6 +695,839 @@ describe('Trocas administrativas (e2e)', () => {
     expect((await db.collection('profissionaisRelacionados').findOne({ _id: vinculoTecnicoA }))!.profissionalId.toString()).toBe(String(tecnicoBId));
     expect((await db.collection('profissionaisRelacionados').findOne({ _id: vinculoTecnicoB }))!.profissionalId.toString()).toBe(String(tecnicoAId));
   });
+  it('revalida ocupação no dia e transferência de extra no envio direto, aceite e aprovação', async () => {
+    const db = mongo.db();
+    const userA = new mongoose.Types.ObjectId(), userB = new mongoose.Types.ObjectId();
+    const profA = new mongoose.Types.ObjectId(), profB = new mongoose.Types.ObjectId();
+    const novoSetor = await http.post('/setores').set(auth(tokenCoord)).send({ nome: 'Setor isolado de trocas', plantao24h: { enfermeiros: 0, tecnicos: 0 } }).expect(201);
+    const setorIsolado = new mongoose.Types.ObjectId(novoSetor.body.id);
+    const modeloProfissional = await db.collection('profissionaisDaSaude').findOne({ _id: ids.profissionalA });
+    const modeloUsuario = await db.collection('usuarios').findOne({ _id: modeloProfissional!.usuarioId });
+    await db.collection('usuarios').insertMany([
+      { ...modeloUsuario!, _id: userA, nome: 'Teste A', email: 'isolado-a@teste.local', cpf: '11144477736' },
+      { ...modeloUsuario!, _id: userB, nome: 'Teste B', email: 'isolado-b@teste.local', cpf: '11144477737' },
+    ]);
+    await db.collection('profissionaisDaSaude').insertMany([
+      { ...modeloProfissional!, _id: profA, usuarioId: userA, coren: 'COREN-CE 765431', setorId: setorIsolado },
+      { ...modeloProfissional!, _id: profB, usuarioId: userB, coren: 'COREN-CE 765432', setorId: setorIsolado },
+    ]);
+    const jwt = app.get(JwtService);
+    const tokenA = await jwt.signAsync({ sub: String(userA), perfil: 'enfermeiro' });
+    const tokenB = await jwt.signAsync({ sub: String(userB), perfil: 'enfermeiro' });
+    const esc = await db.collection('escalas').findOne({ ano: 2027, mes: 1 });
+    const idEscala = esc!._id, pa = new mongoose.Types.ObjectId(), pb = new mongoose.Types.ObjectId();
+    const va = new mongoose.Types.ObjectId(), vb = new mongoose.Types.ObjectId();
+    const shifts = [
+      { _id: pa, escalaId: idEscala, setorId: setorIsolado, data: new Date('2027-01-05T00:00:00Z'), horarioInicio: '07:00', horarioFim: '19:00', duracaoHoras: 12, tipo: 'regular' },
+      { _id: pb, escalaId: idEscala, setorId: setorIsolado, data: new Date('2027-01-20T00:00:00Z'), horarioInicio: '19:00', horarioFim: '07:00', duracaoHoras: 12, tipo: 'regular' },
+    ];
+    const links = [
+      { _id: va, plantaoId: pa, profissionalId: profA, funcao: 'enfermeiro', lideranca: false, origemCobertura: 'regular' },
+      { _id: vb, plantaoId: pb, profissionalId: profB, funcao: 'enfermeiro', lideranca: false, origemCobertura: 'regular' },
+    ];
+    await db.collection('plantoes').insertMany(shifts);
+    await db.collection('profissionaisRelacionados').insertMany(links);
+    await db.collection('versoesEscala').updateOne({ escalaId: idEscala, numero: esc!.versaoPublicada },
+      { $push: { 'snapshot.plantoes': { $each: shifts }, 'snapshot.profissionaisRelacionados': { $each: links } } });
+    await db.collection('configuracoes').updateOne({ chave: '2027-01' }, { $set: { limiteTrocas: 5, maxExtras: 10, maxExtrasClt: 10, maxExtrasConcursado: 10, limitePlantoes: 20,
+      cargas: { clt_31: { plantoes24h: 10, plantoes12h: 10 } } } }, { upsert: true });
+    const payload = () => ({ vinculoSolicitanteId: String(va), vinculoSolicitadoId: String(vb), versaoOficialEsperada: esc!.versaoPublicada, operacaoId: randomUUID() });
+    const disponiveis = await http.get(`/trocas/minhas/plantoes/${va}/candidatos`).set(auth(tokenA)).expect(200);
+    expect(disponiveis.body.itens.map((item: { vinculoId: string }) => item.vinculoId)).toContain(String(vb));
+    const repetida = payload();
+    const envios = await Promise.all([
+      http.post('/trocas/minhas').set(auth(tokenA)).send(repetida),
+      http.post('/trocas/minhas').set(auth(tokenA)).send(repetida),
+    ]);
+    expect(envios.map((response) => response.status)).toEqual([201, 201]);
+    expect(envios[0].body.id).toBe(envios[1].body.id);
+    const operacaoAceite = randomUUID();
+    const aceites = await Promise.all([
+      http.post(`/trocas/minhas/${envios[0].body.id}/aceite`).set(auth(tokenB)).send({ operacaoId: operacaoAceite }),
+      http.post(`/trocas/minhas/${envios[0].body.id}/aceite`).set(auth(tokenB)).send({ operacaoId: operacaoAceite }),
+    ]);
+    expect(aceites.map((response) => response.status)).toEqual([200, 200]);
+    expect(await db.collection('eventosTrocaProfissional').countDocuments({ operacaoId: repetida.operacaoId })).toBe(1);
+    expect(await db.collection('eventosTrocaProfissional').countDocuments({ operacaoId: operacaoAceite })).toBe(1);
+    const pedido = await http.post('/trocas/minhas').set(auth(tokenA)).send(payload()).expect(201);
+    const pedidoJanela = await http.post('/trocas/minhas').set(auth(tokenA)).send(payload()).expect(201);
+    const pendenteCoordenacao = await criarSolicitacaoAceitaFixture(db, { ano: 2027, mes: 1, solicitanteProfissionalId: profA,
+      profissionalSolicitadoId: profB, vinculoSolicitanteId: va, vinculoSolicitadoId: vb });
+
+    process.env.TROCA_JANELA_MAX_DIAS = '30';
+    try {
+      expect((await http.get(`/trocas/minhas/plantoes/${va}/candidatos`).set(auth(tokenA)).expect(200)).body.itens).toEqual([]);
+      expect(JSON.stringify((await http.post('/trocas/minhas').set(auth(tokenA)).send(payload()).expect(422)).body)).toMatch(/janela/);
+      await http.post(`/trocas/minhas/${pedidoJanela.body.id}/aceite`).set(auth(tokenB)).send({ operacaoId: randomUUID() }).expect(200);
+      expect((await http.get(`/trocas/${pendenteCoordenacao.id}/validacao`).set(auth(tokenCoord)).expect(200)).body.impedimentos).toEqual([]);
+    } finally { process.env.TROCA_JANELA_MAX_DIAS = '120'; }
+
+    jest.setSystemTime(new Date('2027-01-20T22:00:00Z'));
+    try {
+      const coordenacao = await db.collection('usuarios').findOne({ email: 'coord-trocas@nurseflow.com' });
+      const tokenTardioA = await jwt.signAsync({ sub: String(userA), perfil: 'enfermeiro' });
+      const tokenTardioB = await jwt.signAsync({ sub: String(userB), perfil: 'enfermeiro' });
+      const tokenTardioCoord = await jwt.signAsync({ sub: String(coordenacao!._id), perfil: 'coordenacao' });
+      await http.get(`/trocas/minhas/plantoes/${va}/candidatos`).set(auth(tokenTardioA)).expect(409);
+      await http.post('/trocas/minhas').set(auth(tokenTardioA)).send(payload()).expect(409);
+      await http.post(`/trocas/minhas/${pedido.body.id}/aceite`).set(auth(tokenTardioB)).send({ operacaoId: randomUUID() }).expect(422);
+      await http.post(`/trocas/${pendenteCoordenacao.id}/aprovar`).set(auth(tokenTardioCoord)).send({ revisaoEsperada: esc!.revisao, operacaoId: randomUUID() }).expect(422);
+    } finally { jest.setSystemTime(new Date('2026-11-01T10:00:00Z')); }
+
+    const restricaoId = new mongoose.Types.ObjectId();
+    await db.collection('restricoes').insertOne({ _id: restricaoId, profissionalId: profB, tipo: 'indisponivel', inicio: shifts[0].data,
+      fim: shifts[0].data, turno: 'noturno', diasSemana: [2] });
+    expect((await http.get(`/trocas/minhas/plantoes/${va}/candidatos`).set(auth(tokenA)).expect(200)).body.itens.map((item: { vinculoId: string }) => item.vinculoId)).toContain(String(vb));
+    const analiseDisponivel = await http.get(`/trocas/${pendenteCoordenacao.id}/validacao`).set(auth(tokenCoord)).expect(200);
+    expect(analiseDisponivel.body.impedimentos).toEqual([]);
+    await db.collection('restricoes').updateOne({ _id: restricaoId }, { $set: { turno: 'diurno' } });
+    expect((await http.get(`/trocas/minhas/plantoes/${va}/candidatos`).set(auth(tokenA)).expect(200)).body.itens).toEqual([]);
+    await http.post('/trocas/minhas').set(auth(tokenA)).send(payload()).expect(422);
+    await http.post(`/trocas/minhas/${pedido.body.id}/aceite`).set(auth(tokenB)).send({ operacaoId: randomUUID() }).expect(422);
+    await http.post(`/trocas/${pendenteCoordenacao.id}/aprovar`).set(auth(tokenCoord)).send({ revisaoEsperada: esc!.revisao, operacaoId: randomUUID() }).expect(422);
+    await db.collection('restricoes').deleteOne({ _id: restricaoId });
+
+    const vizinho = new mongoose.Types.ObjectId(), vinculoVizinho = new mongoose.Types.ObjectId();
+    await db.collection('plantoes').insertOne({ _id: vizinho, escalaId: idEscala, setorId: setorIsolado, data: shifts[1].data, horarioInicio: '07:00', horarioFim: '19:00', duracaoHoras: 12, tipo: 'regular' });
+    await db.collection('profissionaisRelacionados').insertOne({ _id: vinculoVizinho, plantaoId: vizinho, profissionalId: profA, funcao: 'enfermeiro', lideranca: false, origemCobertura: 'regular' });
+    expect((await http.get(`/trocas/minhas/plantoes/${va}/candidatos`).set(auth(tokenA)).expect(200)).body.itens).toEqual([]);
+    expect(JSON.stringify((await http.post('/trocas/minhas').set(auth(tokenA)).send(payload()).expect(422)).body)).toMatch(/já está escalado/);
+    await http.post(`/trocas/minhas/${pedido.body.id}/aceite`).set(auth(tokenB)).send({ operacaoId: randomUUID() }).expect(422);
+    await http.post(`/trocas/${pendenteCoordenacao.id}/aprovar`).set(auth(tokenCoord)).send({ revisaoEsperada: esc!.revisao, operacaoId: randomUUID() }).expect(422);
+    expect((await db.collection('solicitacoesTroca').findOne({ _id: new mongoose.Types.ObjectId(pedido.body.id) }))?.status).toBe('aguardando_resposta');
+    await db.collection('profissionaisRelacionados').deleteOne({ _id: vinculoVizinho });
+    await db.collection('plantoes').deleteOne({ _id: vizinho });
+
+    const reservaId = new mongoose.Types.ObjectId();
+    await db.collection('extrasProgramados').insertOne({ _id: reservaId, substitutoId: profA, setorId: setorIsolado,
+      data: '2027-01-20', opcao: '12n', situacao: 'programado', funcao: 'enfermeiro', motivo: 'reforco', revisao: 1, criadoPor: userA });
+    expect((await http.get(`/trocas/minhas/plantoes/${va}/candidatos`).set(auth(tokenA)).expect(200)).body.itens).toEqual([]);
+    await http.post('/trocas/minhas').set(auth(tokenA)).send(payload()).expect(422);
+    await http.post(`/trocas/minhas/${pedido.body.id}/aceite`).set(auth(tokenB)).send({ operacaoId: randomUUID() }).expect(422);
+    await http.post(`/trocas/${pendenteCoordenacao.id}/aprovar`).set(auth(tokenCoord)).send({ revisaoEsperada: esc!.revisao, operacaoId: randomUUID() }).expect(422);
+    await db.collection('extrasProgramados').deleteOne({ _id: reservaId });
+    for (const [data, opcao, conflitante] of [
+      ['2027-01-19', '12d', true],
+      ['2027-01-18', '12n', false],
+      ['2027-01-17', '24h', true],
+      ['2027-01-16', '24h', false],
+      ['2027-01-21', '12d', true],
+      ['2027-01-22', '12d', true],
+      ['2027-01-23', '12d', false],
+    ] as const) {
+      await db.collection('extrasProgramados').insertOne({ _id: reservaId, substitutoId: profA, setorId: setorIsolado,
+        data, opcao, situacao: 'programado', funcao: 'enfermeiro', motivo: 'reforco', revisao: 1, criadoPor: userA });
+      const candidatos = (await http.get(`/trocas/minhas/plantoes/${va}/candidatos`).set(auth(tokenA)).expect(200)).body.itens as { vinculoId: string }[];
+      const analise = await http.get(`/trocas/${pendenteCoordenacao.id}/validacao`).set(auth(tokenCoord)).expect(200);
+      expect(candidatos.some((item) => item.vinculoId === String(vb))).toBe(!conflitante);
+      expect(analise.body.impedimentos.some((item: { codigo: string }) => item.codigo === 'EXTRA_CONFLITANTE')).toBe(conflitante);
+      await db.collection('extrasProgramados').deleteOne({ _id: reservaId });
+    }
+    await db.collection('extrasProgramados').insertOne({ _id: reservaId, substitutoId: profA, setorId: setorIsolado,
+      data: '2027-01-20', opcao: '12n', situacao: 'cancelado', funcao: 'enfermeiro', motivo: 'reforco', revisao: 1, criadoPor: userA });
+    expect((await http.get(`/trocas/minhas/plantoes/${va}/candidatos`).set(auth(tokenA)).expect(200)).body.itens.map((item: { vinculoId: string }) => item.vinculoId)).toContain(String(vb));
+    expect((await http.get(`/trocas/${pendenteCoordenacao.id}/validacao`).set(auth(tokenCoord)).expect(200)).body.impedimentos).toEqual([]);
+    await db.collection('extrasProgramados').deleteOne({ _id: reservaId });
+
+    let liberar!: () => void;
+    let iniciado!: () => void;
+    const barreira = new Promise<void>((resolve) => { liberar = resolve; });
+    const validacaoIniciada = new Promise<void>((resolve) => { iniciado = resolve; });
+    const extrasService = app.get(ExtrasService);
+    const validarExtra = extrasService.validar.bind(extrasService);
+    const interceptacao = jest.spyOn(extrasService, 'validar').mockImplementation(async (...args) => {
+      await validarExtra(...args);
+      iniciado();
+      await barreira;
+    });
+    const extraConcorrente = http.post('/extras').set(auth(tokenCoord)).send({ substitutoId: String(profA),
+      setorId: String(setorIsolado), data: '2027-01-20', opcao: '12n', funcao: 'enfermeiro', motivo: 'reforco' }).then((response) => response);
+    let resultadoExtra: request.Response;
+    let resultadoAprovacao: request.Response;
+    try {
+      await validacaoIniciada;
+      const aprovacaoConcorrente = http.post(`/trocas/${pendenteCoordenacao.id}/aprovar`).set(auth(tokenCoord))
+        .send({ revisaoEsperada: esc!.revisao, operacaoId: randomUUID() }).then((response) => response);
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      liberar();
+      [resultadoExtra, resultadoAprovacao] = await Promise.all([extraConcorrente, aprovacaoConcorrente]);
+    } finally { liberar(); interceptacao.mockRestore(); }
+    expect(resultadoExtra.status).toBe(201);
+    expect(resultadoAprovacao.status).toBe(422);
+    expect(JSON.stringify(resultadoAprovacao.body)).toMatch(/programação de extra/);
+    expect(String((await db.collection('profissionaisRelacionados').findOne({ _id: vb }))?.profissionalId)).toBe(String(profB));
+    expect((await db.collection('solicitacoesTroca').findOne({ _id: new mongoose.Types.ObjectId(pendenteCoordenacao.id) }))?.status).toBe('aguardando_coordenacao');
+    await db.collection('extrasProgramados').deleteOne({ _id: new mongoose.Types.ObjectId(resultadoExtra.body._id) });
+
+    const extraEditavel = await http.post('/extras').set(auth(tokenCoord)).send({ substitutoId: String(profA),
+      setorId: String(setorIsolado), data: '2027-01-29', opcao: '12n', funcao: 'enfermeiro', motivo: 'reforco' }).expect(201);
+    let liberarEdicao!: () => void;
+    let edicaoIniciada!: () => void;
+    const barreiraEdicao = new Promise<void>((resolve) => { liberarEdicao = resolve; });
+    const aguardandoEdicao = new Promise<void>((resolve) => { edicaoIniciada = resolve; });
+    const interceptacaoEdicao = jest.spyOn(extrasService, 'validar').mockImplementation(async (...args) => {
+      await validarExtra(...args);
+      edicaoIniciada();
+      await barreiraEdicao;
+    });
+    const edicao = http.patch(`/extras/${extraEditavel.body._id}`).set(auth(tokenCoord))
+      .send({ revisaoEsperada: extraEditavel.body.revisao, data: '2027-01-20' }).then((response) => response);
+    let resultadoEdicao: request.Response;
+    let aprovacaoEdicao: request.Response;
+    try {
+      await aguardandoEdicao;
+      const aprovacaoConcorrente = http.post(`/trocas/${pendenteCoordenacao.id}/aprovar`).set(auth(tokenCoord))
+        .send({ revisaoEsperada: esc!.revisao, operacaoId: randomUUID() }).then((response) => response);
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      liberarEdicao();
+      [resultadoEdicao, aprovacaoEdicao] = await Promise.all([edicao, aprovacaoConcorrente]);
+    } finally { liberarEdicao(); interceptacaoEdicao.mockRestore(); }
+    expect(resultadoEdicao.status).toBe(200);
+    expect(aprovacaoEdicao.status).toBe(422);
+    expect(String((await db.collection('profissionaisRelacionados').findOne({ _id: vb }))?.profissionalId)).toBe(String(profB));
+    await db.collection('extrasProgramados').deleteOne({ _id: new mongoose.Types.ObjectId(extraEditavel.body._id) });
+
+    let liberarRestricao!: () => void;
+    let restricaoIniciada!: () => void;
+    const barreiraRestricao = new Promise<void>((resolve) => { liberarRestricao = resolve; });
+    const aguardandoRestricao = new Promise<void>((resolve) => { restricaoIniciada = resolve; });
+    const restricoesService = app.get(RestricoesService);
+    const conflitoOriginal = restricoesService['existeConflito'].bind(restricoesService);
+    restricoesService['existeConflito'] = async (...args) => {
+      const resultado = await conflitoOriginal(...args);
+      restricaoIniciada();
+      await barreiraRestricao;
+      return resultado;
+    };
+    const restricaoConcorrente = http.post(`/profissionais/${profA}/restricoes`).set(auth(tokenCoord))
+      .send({ tipo: 'indisponivel', inicio: '2027-01-20T00:00:00.000Z', fim: '2027-01-20T23:59:59.999Z' })
+      .then((response) => response);
+    let resultadoRestricao: request.Response;
+    let aprovacaoRestricao: request.Response;
+    try {
+      await aguardandoRestricao;
+      const aprovacaoConcorrente = http.post(`/trocas/${pendenteCoordenacao.id}/aprovar`).set(auth(tokenCoord))
+        .send({ revisaoEsperada: esc!.revisao, operacaoId: randomUUID() }).then((response) => response);
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      liberarRestricao();
+      [resultadoRestricao, aprovacaoRestricao] = await Promise.all([restricaoConcorrente, aprovacaoConcorrente]);
+    } finally { liberarRestricao(); restricoesService['existeConflito'] = conflitoOriginal; }
+    expect(resultadoRestricao.status).toBe(201);
+    expect(aprovacaoRestricao.status).toBe(422);
+    expect(String((await db.collection('profissionaisRelacionados').findOne({ _id: vb }))?.profissionalId)).toBe(String(profB));
+    await db.collection('restricoes').deleteOne({ _id: new mongoose.Types.ObjectId(resultadoRestricao.body._id) });
+
+    let liberarAprovacao!: () => void;
+    let aprovacaoIniciada!: () => void;
+    const barreiraAprovacao = new Promise<void>((resolve) => { liberarAprovacao = resolve; });
+    const aguardandoAprovacao = new Promise<void>((resolve) => { aprovacaoIniciada = resolve; });
+    const regrasTroca = app.get(TrocasService);
+    const validarOriginal = regrasTroca.validarNoBanco.bind(regrasTroca);
+    const validacaoPausada = jest.spyOn(regrasTroca, 'validarNoBanco').mockImplementation(async (...args) => {
+      const resultado = await validarOriginal(...args);
+      if (String(args[0]) === String(pedidoJanela.body.id) && args[1]) {
+        aprovacaoIniciada();
+        await barreiraAprovacao;
+      }
+      return resultado;
+    });
+    const tentativaAprovacao = http.post(`/trocas/${pedidoJanela.body.id}/aprovar`).set(auth(tokenCoord))
+      .send({ revisaoEsperada: esc!.revisao, operacaoId: randomUUID() }).then((response) => response);
+    try {
+      await aguardandoAprovacao;
+      await http.post(`/trocas/minhas/${pedidoJanela.body.id}/cancelar`).set(auth(tokenA))
+        .send({ operacaoId: randomUUID() }).expect(200);
+      liberarAprovacao();
+      expect((await tentativaAprovacao).status).toBe(409);
+    } finally { liberarAprovacao(); validacaoPausada.mockRestore(); }
+    expect((await db.collection('solicitacoesTroca').findOne({ _id: new mongoose.Types.ObjectId(pedidoJanela.body.id) }))?.status).toBe('cancelada');
+    expect(await db.collection('auditoriaTrocas').countDocuments({ solicitacaoId: new mongoose.Types.ObjectId(pedidoJanela.body.id) })).toBe(0);
+    expect((await db.collection('escalas').findOne({ _id: idEscala }))?.versaoPublicada).toBe(esc!.versaoPublicada);
+    expect(String((await db.collection('profissionaisRelacionados').findOne({ _id: vb }))?.profissionalId)).toBe(String(profB));
+
+    const extraId = new mongoose.Types.ObjectId();
+    await db.collection('plantoes').updateOne({ _id: pb }, { $set: { tipo: 'extra' } });
+    await db.collection('profissionaisRelacionados').updateOne({ _id: vb }, { $set: { extraProgramadoId: extraId, origemCobertura: 'complementar' } });
+    await db.collection('extrasProgramados').insertOne({ _id: extraId, substitutoId: profB, plantaoProfissionalId: vb, plantaoId: pb,
+      escalaId: idEscala, setorId: setorIsolado, data: '2027-01-20', opcao: '12n', situacao: 'programado', funcao: 'enfermeiro', motivo: 'reforco',
+      revisao: 1, criadoPor: userA });
+    expect((await http.get(`/trocas/minhas/plantoes/${va}/candidatos`).set(auth(tokenA)).expect(200)).body.itens).toEqual([]);
+    expect(JSON.stringify((await http.post('/trocas/minhas').set(auth(tokenA)).send(payload()).expect(422)).body)).toMatch(/extra.*programado/);
+    await http.post(`/trocas/minhas/${pedido.body.id}/aceite`).set(auth(tokenB)).send({ operacaoId: randomUUID() }).expect(422);
+    await http.post(`/trocas/${pendenteCoordenacao.id}/aprovar`).set(auth(tokenCoord)).send({ revisaoEsperada: esc!.revisao, operacaoId: randomUUID() }).expect(422);
+    expect(String((await db.collection('extrasProgramados').findOne({ _id: extraId }))?.substitutoId)).toBe(String(profB));
+    expect(String((await db.collection('profissionaisRelacionados').findOne({ _id: vb }))?.profissionalId)).toBe(String(profB));
+
+    await db.collection('extrasProgramados').deleteOne({ _id: extraId });
+    await db.collection('profissionaisRelacionados').updateOne({ _id: vb }, { $unset: { extraProgramadoId: '' }, $set: { origemCobertura: 'regular' } });
+    await db.collection('plantoes').updateOne({ _id: pb }, { $set: { tipo: 'regular' } });
+    await http.post(`/trocas/minhas/${pedido.body.id}/aceite`).set(auth(tokenB)).send({ operacaoId: randomUUID() }).expect(200);
+    let liberarLimite!: () => void;
+    let limiteLido!: () => void;
+    const barreiraLimite = new Promise<void>((resolve) => { liberarLimite = resolve; });
+    const aguardandoLimite = new Promise<void>((resolve) => { limiteLido = resolve; });
+    const pausaLimite = jest.spyOn(regrasTroca, 'validarNoBanco').mockImplementation(async (...args) => {
+      const resultado = await validarOriginal(...args);
+      if (String(args[0]) === String(pedido.body.id) && args[1]) { limiteLido(); await barreiraLimite; }
+      return resultado;
+    });
+    const aprovacaoComLimite = http.post(`/trocas/${pedido.body.id}/aprovar`).set(auth(tokenCoord))
+      .send({ revisaoEsperada: esc!.revisao, operacaoId: randomUUID() }).then((response) => response);
+    try {
+      await aguardandoLimite;
+      await http.patch('/configuracoes/limites?ano=2027&mes=1').set(auth(tokenCoord)).send({ limiteTrocas: 0 }).expect(200);
+      liberarLimite();
+      expect((await aprovacaoComLimite).status).toBe(422);
+    } finally { liberarLimite(); pausaLimite.mockRestore(); }
+    await db.collection('configuracoes').updateOne({ chave: '2027-01' }, { $set: { limiteTrocas: 5 } });
+    process.env.TROCA_JANELA_MAX_DIAS = '30';
+    try {
+      await http.post(`/trocas/${pedido.body.id}/aprovar`).set(auth(tokenCoord)).send({ revisaoEsperada: esc!.revisao, operacaoId: randomUUID() }).expect(200);
+    } finally { process.env.TROCA_JANELA_MAX_DIAS = '120'; }
+    expect(String((await db.collection('profissionaisRelacionados').findOne({ _id: vb }))?.profissionalId)).toBe(String(profA));
+
+    const paraRevisao = await criarSolicitacaoAceitaFixture(db, { ano: 2027, mes: 1, solicitanteProfissionalId: profB,
+      profissionalSolicitadoId: profA, vinculoSolicitanteId: va, vinculoSolicitadoId: vb });
+    const escalaAtual = await db.collection('escalas').findOne({ _id: idEscala });
+    let liberarRevisao!: () => void;
+    let chegouRevisao!: () => void;
+    const esperaRevisao = new Promise<void>((resolve) => { liberarRevisao = resolve; });
+    const validadaRevisao = new Promise<void>((resolve) => { chegouRevisao = resolve; });
+    const pausaRevisao = jest.spyOn(regrasTroca, 'validarNoBanco').mockImplementation(async (...args) => {
+      const resultado = await validarOriginal(...args);
+      if (String(args[0]) === String(paraRevisao.id) && args[1]) { chegouRevisao(); await esperaRevisao; }
+      return resultado;
+    });
+    const aprovacaoComRevisao = http.post(`/trocas/${paraRevisao.id}/aprovar`).set(auth(tokenCoord))
+      .send({ revisaoEsperada: escalaAtual!.revisao, operacaoId: randomUUID() }).then((response) => response);
+    try {
+      await validadaRevisao;
+      await http.post(`/escalas/${idEscala}/revisao`).set(auth(tokenCoord))
+        .send({ revisaoEsperada: escalaAtual!.revisao }).expect(200);
+      liberarRevisao();
+      expect([409, 422]).toContain((await aprovacaoComRevisao).status);
+    } finally { liberarRevisao(); pausaRevisao.mockRestore(); }
+    expect((await db.collection('escalas').findOne({ _id: idEscala }))?.versaoPublicada).toBe(escalaAtual!.versaoPublicada);
+    expect((await db.collection('solicitacoesTroca').findOne({ _id: paraRevisao.id }))?.status).toBe('aguardando_coordenacao');
+    expect(await db.collection('auditoriaTrocas').countDocuments({ solicitacaoId: paraRevisao.id })).toBe(0);
+  });
+
+  it.each([
+    ['aprovação', 2031, false, false, 'inclusão'],
+    ['edição', 2033, false, false, 'inclusão'],
+    ['aprovação', 2035, true, false, 'inclusão'],
+    ['edição', 2037, true, false, 'inclusão'],
+    ['aprovação', 2039, false, true, 'inclusão'],
+    ['edição', 2041, false, true, 'inclusão'],
+    ['aprovação', 2043, false, true, 'publicação'],
+    ['edição', 2045, false, true, 'publicação'],
+    ['aprovação', 2047, false, true, 'publicação própria'],
+    ['edição', 2049, false, true, 'publicação própria'],
+    ['aprovação', 2051, false, false, 'titularidade'],
+    ['edição', 2053, false, false, 'titularidade'],
+    ['aprovação', 2055, false, true, 'conciliação'],
+    ['edição', 2057, false, true, 'conciliação'],
+    ['aprovação', 2061, false, true, 'restrição editar'],
+    ['edição', 2063, false, true, 'restrição editar'],
+    ['aprovação', 2065, false, true, 'restrição excluir'],
+    ['edição', 2067, false, true, 'restrição excluir'],
+    ['edição', 2069, false, false, 'restrição incompatível'],
+    ['aprovação', 2071, false, false, 'restrição incompatível'],
+    ['edição', 2073, false, false, 'restrição criar incompatível'],
+    ['aprovação', 2075, false, false, 'restrição criar incompatível'],
+    ['edição', 2077, false, true, 'restrição criar'],
+    ['aprovação', 2079, false, true, 'restrição criar'],
+    ['edição', 2081, false, false, 'configuração'],
+    ['aprovação', 2101, false, false, 'configuração'],
+    ['aprovação', 2083, false, false, 'lote'],
+    ['edição', 2085, false, false, 'lote'],
+    ['aprovação', 2087, false, false, 'restrição excluir disponível'],
+    ['edição', 2089, false, false, 'restrição excluir disponível'],
+    ['aprovação', 2091, false, false, 'extra fronteira'],
+    ['edição', 2093, false, false, 'extra fronteira'],
+    ['aprovação', 2097, true, false, 'extra fronteira 24h'],
+    ['edição', 2099, true, false, 'extra fronteira 24h'],
+    ['aprovação', 2103, false, true, 'publicação cobertura'],
+    ['edição', 2105, false, true, 'publicação cobertura'],
+    ['edição', 2107, false, false, 'publicação incompatível'],
+    ['edição', 2111, false, false, 'conciliação incompatível'],
+  ] as const)('preserva invariantes concorrentes: %s primeiro, ano %i, anterior %s, compatível %s, operação %s', async (primeiro, ano, mesAnterior, compativel, acao) => {
+    const db = mongo.db();
+    const setor = new mongoose.Types.ObjectId();
+    const profA = new mongoose.Types.ObjectId(), profB = new mongoose.Types.ObjectId(), profC = new mongoose.Types.ObjectId();
+    const usuarioA = new mongoose.Types.ObjectId(), usuarioB = new mongoose.Types.ObjectId(), usuarioC = new mongoose.Types.ObjectId();
+    const modelo = await db.collection('profissionaisDaSaude').findOne({ _id: ids.profissionalA });
+    const modeloUsuario = await db.collection('usuarios').findOne({ _id: modelo!.usuarioId });
+    const coberturaPositiva = acao === 'publicação cobertura';
+    await db.collection('setores').insertOne({ _id: setor, nome: `Setor concorrência adjacente ${ano}`, ativo: true,
+      possuiSubsetores: coberturaPositiva, plantao24h: { enfermeiros: coberturaPositiva ? 1 : 0, tecnicos: coberturaPositiva ? 2 : 0 } });
+    await db.collection('usuarios').insertMany([
+      { ...modeloUsuario!, _id: usuarioA, email: `conc-adj-a-${ano}@teste.local`, cpf: `1234567${ano}` },
+      { ...modeloUsuario!, _id: usuarioB, email: `conc-adj-b-${ano}@teste.local`, cpf: `7654321${ano}` },
+      { ...modeloUsuario!, _id: usuarioC, email: `conc-adj-c-${ano}@teste.local`, cpf: `2468135${ano}` },
+    ]);
+    await db.collection('profissionaisDaSaude').insertMany([
+      { ...modelo!, _id: profA, usuarioId: usuarioA, coren: `conc-adj-a-${ano}`, setorId: setor },
+      { ...modelo!, _id: profB, usuarioId: usuarioB, coren: `conc-adj-b-${ano}`, setorId: setor },
+      { ...modelo!, _id: profC, usuarioId: usuarioC, coren: `conc-adj-c-${ano}`, setorId: setor },
+    ]);
+    await http.get(`/configuracoes?ano=${ano}&mes=2`).set(auth(tokenCoord)).expect(200);
+    await http.get(`/configuracoes?ano=${ano}&mes=3`).set(auth(tokenCoord)).expect(200);
+    const escala = new mongoose.Types.ObjectId(), adjacente = new mongoose.Types.ObjectId();
+    const pa = new mongoose.Types.ObjectId(), pb = new mongoose.Types.ObjectId();
+    const va = new mongoose.Types.ObjectId(), vb = new mongoose.Types.ObjectId();
+    const mesTroca = mesAnterior ? 3 : 2;
+    const escalaDoc = { _id: escala, administradorId, ano, mes: mesTroca, status: 'publicada', revisao: 1, versaoPublicada: 1, dataCriacao: new Date(), geracao: {} };
+    const plantoes = [
+      { _id: pa, escalaId: escala, setorId: setor, data: new Date(`${ano}-${mesAnterior ? '03' : '02'}-10T00:00:00Z`), horarioInicio: '07:00', horarioFim: '19:00', duracaoHoras: 12, tipo: 'regular' },
+      { _id: pb, escalaId: escala, setorId: setor, data: new Date(`${ano}-${mesAnterior ? '03-01' : '02-28'}T00:00:00Z`), horarioInicio: '07:00', horarioFim: '19:00', duracaoHoras: 12, tipo: 'regular' },
+    ];
+    const vinculos = [
+      { _id: va, plantaoId: pa, profissionalId: profA, funcao: 'enfermeiro', lideranca: false, origemCobertura: 'regular' },
+      { _id: vb, plantaoId: pb, profissionalId: profB, funcao: 'enfermeiro', lideranca: false, origemCobertura: 'regular' },
+    ];
+    if (coberturaPositiva) {
+      const subsetorA = new mongoose.Types.ObjectId(), subsetorB = new mongoose.Types.ObjectId();
+      const tecnicos = [new mongoose.Types.ObjectId(), new mongoose.Types.ObjectId()];
+      const usuariosTecnicos = [new mongoose.Types.ObjectId(), new mongoose.Types.ObjectId()];
+      const modeloTecnico = await db.collection('profissionaisDaSaude').findOne({ _id: tecnicoAId });
+      await db.collection('subsetores').insertMany([
+        { _id: subsetorA, setorId: setor, nome: `Cobertura A ${ano}`, ativo: true, plantao24h: { tecnicos: 1 } },
+        { _id: subsetorB, setorId: setor, nome: `Cobertura B ${ano}`, ativo: true, plantao24h: { tecnicos: 1 } },
+      ]);
+      await db.collection('usuarios').insertMany(usuariosTecnicos.map((_id, indice) => ({ ...modeloUsuario!, _id, email: `cobertura-${ano}-${indice}@teste.local`, cpf: `987654${ano}${indice}` })));
+      await db.collection('profissionaisDaSaude').insertMany(tecnicos.map((_id, indice) => ({ ...modeloTecnico!, _id, usuarioId: usuariosTecnicos[indice], coren: `cobertura-${ano}-${indice}`, setorId: setor, subsetorId: subsetorA })));
+      for (let indice = 0; indice < plantoes.length; indice++) {
+        plantoes[indice].duracaoHoras = 24;
+        plantoes[indice].horarioFim = '07:00';
+        vinculos[indice].lideranca = true;
+        vinculos.push({ _id: new mongoose.Types.ObjectId(), plantaoId: plantoes[indice]._id, profissionalId: tecnicos[indice],
+          funcao: 'tecnico', lideranca: false, origemCobertura: 'regular' });
+      }
+    }
+    await db.collection('escalas').insertMany([escalaDoc, { _id: adjacente, administradorId, ano, mes: mesAnterior ? 2 : 3, status: acao === 'publicação' || acao === 'publicação incompatível' ? 'validada' : 'rascunho', revisao: 1, versaoPublicada: 0, dataCriacao: new Date(), geracao: {} }]);
+    await db.collection('plantoes').insertMany(plantoes);
+    await db.collection('profissionaisRelacionados').insertMany(vinculos);
+    const plantaoAdjacente = new mongoose.Types.ObjectId();
+    if (acao === 'publicação' || acao === 'publicação incompatível' || acao === 'titularidade') {
+      await db.collection('plantoes').insertOne({ _id: plantaoAdjacente, escalaId: adjacente, setorId: setor, data: new Date(`${ano}-${acao === 'publicação' ? '03-10' : '03-01'}T00:00:00Z`), horarioInicio: '07:00', horarioFim: '19:00', duracaoHoras: 12, tipo: 'regular' });
+      await db.collection('profissionaisRelacionados').insertOne({ plantaoId: plantaoAdjacente, profissionalId: acao === 'titularidade' ? profC : profA, funcao: 'enfermeiro', lideranca: false, origemCobertura: 'regular' });
+    }
+    await db.collection('versoesEscala').insertOne({ escalaId: escala, numero: 1, mes: mesTroca, ano, publicadoPor: administradorId, publicadoEm: new Date(),
+      snapshot: { escala: escalaDoc, plantoes, profissionaisRelacionados: vinculos, pendencias: [], conflitos: [], avisos: [], cargas: [] }, pendenciasConfirmadas: false });
+    const troca = await criarSolicitacaoAceitaFixture(db, { ano, mes: mesTroca, solicitanteProfissionalId: profA, profissionalSolicitadoId: profB, vinculoSolicitanteId: va, vinculoSolicitadoId: vb });
+    const snapshotAnterior = await db.collection('versoesEscala').findOne({ escalaId: escala, numero: 1 });
+    const validacaoInicial = (await http.get(`/trocas/${troca.id}/validacao`).set(auth(tokenCoord)).expect(200)).body;
+    if (acao === 'publicação incompatível') {
+      expect(JSON.stringify(validacaoInicial.impedimentos)).toMatch(/descanso|intervalo insuficiente/i);
+      await http.post(`/trocas/${troca.id}/aprovar`).set(auth(tokenCoord)).send({ revisaoEsperada: 1, operacaoId: randomUUID() }).expect(422);
+      await http.post(`/escalas/${adjacente}/publicar`).set(auth(tokenCoord)).send({ revisaoEsperada: 1, confirmarPendencias: true }).expect(200);
+      await http.post(`/trocas/${troca.id}/aprovar`).set(auth(tokenCoord)).send({ revisaoEsperada: 1, operacaoId: randomUUID() }).expect(422);
+      expect(String((await db.collection('profissionaisRelacionados').findOne({ _id: vb }))!.profissionalId)).toBe(String(profB));
+      expect(await db.collection('auditoriaTrocas').countDocuments({ solicitacaoId: troca.id })).toBe(0);
+      expect(await db.collection('notificacoesTroca').countDocuments({ solicitacaoId: troca.id })).toBe(0);
+      expect(await db.collection('versoesEscala').findOne({ escalaId: escala, numero: 1 })).toEqual(snapshotAnterior);
+      return;
+    }
+    if (acao === 'conciliação incompatível') {
+      expect(validacaoInicial.impedimentos).toEqual([]);
+      const reserva = await http.post('/extras').set(auth(tokenCoord)).send({ substitutoId: String(profA),
+        setorId: String(setor), data: `${ano}-03-01`, opcao: '12d', funcao: 'enfermeiro', motivo: 'reforco' }).expect(201);
+      const impedida = await http.get(`/trocas/${troca.id}/validacao`).set(auth(tokenCoord)).expect(200);
+      expect(impedida.body.impedimentos).toEqual(expect.arrayContaining([expect.objectContaining({ codigo: 'EXTRA_CONFLITANTE' })]));
+      await http.post(`/trocas/${troca.id}/aprovar`).set(auth(tokenCoord)).send({ revisaoEsperada: 1, operacaoId: randomUUID() }).expect(422);
+      await http.post(`/extras/${reserva.body._id}/conciliar`).set(auth(tokenCoord)).send({ escalaId: String(adjacente) }).expect(200);
+      await http.post(`/trocas/${troca.id}/aprovar`).set(auth(tokenCoord)).send({ revisaoEsperada: 1, operacaoId: randomUUID() }).expect(422);
+      const extra = await db.collection('extrasProgramados').findOne({ _id: new mongoose.Types.ObjectId(reserva.body._id) });
+      expect(String(extra?.substitutoId)).toBe(String(profA));
+      expect(String((await db.collection('profissionaisRelacionados').findOne({ _id: extra?.plantaoProfissionalId }))?.profissionalId)).toBe(String(profA));
+      expect(String((await db.collection('profissionaisRelacionados').findOne({ _id: vb }))!.profissionalId)).toBe(String(profB));
+      expect(await db.collection('auditoriaTrocas').countDocuments({ solicitacaoId: troca.id })).toBe(0);
+      expect(await db.collection('notificacoesTroca').countDocuments({ solicitacaoId: troca.id })).toBe(0);
+      expect(await db.collection('versoesEscala').findOne({ escalaId: escala, numero: 1 })).toEqual(snapshotAnterior);
+      return;
+    }
+    expect(validacaoInicial.impedimentos).toEqual([]);
+    if (coberturaPositiva) {
+      expect(validacaoInicial.cobertura.antes).toEqual(validacaoInicial.cobertura.depois);
+      expect(validacaoInicial.cobertura.antes).toContainEqual(expect.objectContaining({ data: `${ano}-02-10`, turno: 'diurno', funcao: 'tecnicos', subsetor: `Cobertura B ${ano}`, faltam: 1 }));
+      expect(validacaoInicial.cobertura.antes).not.toContainEqual(expect.objectContaining({ data: `${ano}-02-10`, turno: 'diurno', funcao: 'tecnicos', subsetor: `Cobertura A ${ano}` }));
+      expect(validacaoInicial.cobertura.antes).not.toContainEqual(expect.objectContaining({ data: `${ano}-02-10`, turno: 'noturno', funcao: 'enfermeiros' }));
+    }
+    if (acao === 'configuração') {
+      const regras = app.get(TrocasService);
+      if (primeiro === 'aprovação') {
+        const colecao = regras['connection'].collection('configuracoes');
+        const update = colecao.updateOne.bind(colecao);
+        let chegouPrimeira!: () => void, chegouSegunda!: () => void, liberar!: () => void;
+        const primeiraPronta = new Promise<void>((resolve) => { chegouPrimeira = resolve; });
+        const segundaPronta = new Promise<void>((resolve) => { chegouSegunda = resolve; });
+        const barreira = new Promise<void>((resolve) => { liberar = resolve; });
+        const pausa = jest.spyOn(colecao, 'updateOne').mockImplementation(async (...args) => {
+          const atualizacao = args[1] as { $inc?: { revisaoTrocas?: number } };
+          if (atualizacao.$inc?.revisaoTrocas === 1) {
+            const resultado = await update(...args);
+            chegouPrimeira();
+            await barreira;
+            return resultado;
+          }
+          chegouSegunda();
+          return update(...args);
+        });
+        const aprovacao = http.post(`/trocas/${troca.id}/aprovar`).set(auth(tokenCoord)).send({ revisaoEsperada: 1, operacaoId: randomUUID() }).then((res) => res);
+        try {
+          await primeiraPronta;
+          const configuracao = http.put(`/configuracoes/cargas?ano=${ano}&mes=2`).set(auth(tokenCoord))
+            .send({ vinculo: 'clt', diasMes: 28, plantoes24h: 5, plantoes12h: 0 }).then((res) => res);
+          await segundaPronta;
+          liberar();
+          const [resultadoAprovacao, resultadoConfiguracao] = await Promise.all([aprovacao, configuracao]);
+          expect(resultadoAprovacao.status).toBe(200);
+          expect(resultadoConfiguracao.status).toBe(200);
+          expect(String((await db.collection('profissionaisRelacionados').findOne({ _id: vb }))!.profissionalId)).toBe(String(profA));
+          expect(await db.collection('auditoriaTrocas').countDocuments({ solicitacaoId: troca.id })).toBe(1);
+          expect(await db.collection('notificacoesTroca').countDocuments({ solicitacaoId: troca.id })).toBe(2);
+          expect(await db.collection('versoesEscala').findOne({ escalaId: escala, numero: 1 })).toEqual(snapshotAnterior);
+        } finally { liberar(); pausa.mockRestore(); }
+        return;
+      }
+      const validar = regras.validarNoBanco.bind(regras);
+      let chegou!: () => void, liberar!: () => void;
+      const chegouBarreira = new Promise<void>((resolve) => { chegou = resolve; });
+      const barreira = new Promise<void>((resolve) => { liberar = resolve; });
+      const pausa = jest.spyOn(regras, 'validarNoBanco').mockImplementation(async (...args) => {
+        const resultado = await validar(...args);
+        if (String(args[0]) === String(troca.id) && args[1]) { chegou(); await barreira; }
+        return resultado;
+      });
+      const aprovacao = http.post(`/trocas/${troca.id}/aprovar`).set(auth(tokenCoord)).send({ revisaoEsperada: 1, operacaoId: randomUUID() }).then((res) => res);
+      try {
+        await chegouBarreira;
+        const configuracao = await http.put(`/configuracoes/cargas?ano=${ano}&mes=2`).set(auth(tokenCoord))
+          .send({ vinculo: 'clt', diasMes: 28, plantoes24h: 5, plantoes12h: 0 });
+        expect({ status: configuracao.status, body: configuracao.body }).toMatchObject({ status: 200 });
+        liberar();
+        const resultado = await aprovacao;
+        expect({ status: resultado.status, body: resultado.body }).toMatchObject({ status: 422 });
+        expect(JSON.stringify(resultado.body)).toMatch(/carga/i);
+        expect(await db.collection('auditoriaTrocas').countDocuments({ solicitacaoId: troca.id })).toBe(0);
+        expect(await db.collection('notificacoesTroca').countDocuments({ solicitacaoId: troca.id })).toBe(0);
+        expect(await db.collection('versoesEscala').findOne({ escalaId: escala, numero: 1 })).toEqual(snapshotAnterior);
+        expect(String((await db.collection('profissionaisRelacionados').findOne({ _id: vb }))!.profissionalId)).toBe(String(profB));
+      } finally { liberar(); pausa.mockRestore(); }
+      return;
+    }
+    if (acao === 'publicação própria' || acao === 'publicação cobertura') {
+      const regras = app.get(TrocasService), escalas = app.get(EscalasService);
+      let chegou!: () => void, liberar!: () => void;
+      const chegouBarreira = new Promise<void>((resolve) => { chegou = resolve; });
+      const barreira = new Promise<void>((resolve) => { liberar = resolve; });
+      const validar = regras.validarNoBanco.bind(regras);
+      const pausaValidacao = jest.spyOn(regras, 'validarNoBanco').mockImplementation(async (...args) => {
+        const resultado = await validar(...args);
+        if (primeiro === 'edição' && String(args[0]) === String(troca.id) && args[1]) { chegou(); await barreira; }
+        return resultado;
+      });
+      const remover = escalas['removerConteudo'].bind(escalas);
+      escalas['removerConteudo'] = async (...args) => {
+        if (primeiro === 'aprovação' && String(args[0]) === String(escala)) { chegou(); await barreira; }
+        return remover(...args);
+      };
+      const aprovar = () => http.post(`/trocas/${troca.id}/aprovar`).set(auth(tokenCoord)).send({ revisaoEsperada: 1, operacaoId: randomUUID() }).then((res) => res);
+      const revisar = () => http.post(`/escalas/${escala}/revisao`).set(auth(tokenCoord)).send({ revisaoEsperada: 1 }).then((res) => res);
+      try {
+        if (primeiro === 'edição') {
+          const aprovacao = aprovar();
+          await chegouBarreira;
+          const revisao = await revisar();
+          expect({ status: revisao.status, body: revisao.body }).toMatchObject({ status: 200 });
+          const validacao = await http.post(`/escalas/${escala}/validar`).set(auth(tokenCoord)).send({ revisaoEsperada: revisao.body.escala.revisao });
+          expect({ status: validacao.status, body: validacao.body }).toMatchObject({ status: 200 });
+          const publicacao = await http.post(`/escalas/${escala}/publicar`).set(auth(tokenCoord)).send({ revisaoEsperada: validacao.body.escala.revisao, confirmarPendencias: true });
+          expect({ status: publicacao.status, body: publicacao.body }).toMatchObject({ status: 200 });
+          liberar();
+          expect([409, 422]).toContain((await aprovacao).status);
+          expect(await db.collection('auditoriaTrocas').countDocuments({ solicitacaoId: troca.id })).toBe(0);
+          expect(await db.collection('notificacoesTroca').countDocuments({ solicitacaoId: troca.id })).toBe(0);
+          expect(await db.collection('versoesEscala').countDocuments({ escalaId: escala })).toBe(2);
+        } else {
+          const revisao = revisar();
+          await chegouBarreira;
+          await http.post(`/escalas/${escala}/publicar`).set(auth(tokenCoord))
+            .send({ revisaoEsperada: 1, confirmarPendencias: true }).expect(409);
+          await http.patch(`/escalas/${escala}/plantoes/${pa}`).set(auth(tokenCoord)).send({
+            revisaoEsperada: 1, setorId: String(setor), data: `${ano}-02-10`, opcao: coberturaPositiva ? '24h' : '12d',
+            tipo: 'regular', equipe: [{ profissionalId: String(profC), funcao: 'enfermeiro' }], coberturaReconhecida: true,
+          }).expect(409);
+          expect((await aprovar()).status).toBe(200);
+          liberar();
+          expect((await revisao).status).toBe(409);
+          await http.post(`/escalas/${escala}/publicar`).set(auth(tokenCoord))
+            .send({ revisaoEsperada: 2, confirmarPendencias: true }).expect(409);
+          expect(await db.collection('auditoriaTrocas').countDocuments({ solicitacaoId: troca.id })).toBe(1);
+          expect(await db.collection('notificacoesTroca').countDocuments({ solicitacaoId: troca.id })).toBe(2);
+          expect(await db.collection('versoesEscala').countDocuments({ escalaId: escala })).toBe(2);
+        }
+        expect(await db.collection('versoesEscala').findOne({ escalaId: escala, numero: 1 })).toEqual(snapshotAnterior);
+        if (coberturaPositiva) {
+          expect(await db.collection('profissionaisRelacionados').countDocuments({ plantaoId: { $in: [pa, pb] }, lideranca: true, funcao: 'enfermeiro' })).toBe(2);
+          expect(await db.collection('profissionaisRelacionados').countDocuments({ plantaoId: { $in: [pa, pb] }, funcao: 'tecnico' })).toBe(2);
+        }
+      } finally { liberar(); pausaValidacao.mockRestore(); escalas['removerConteudo'] = remover; }
+      return;
+    }
+    const reservaId = new mongoose.Types.ObjectId();
+    await db.collection('extrasProgramados').insertOne({ _id: reservaId, substitutoId: profA, setorId: setor,
+      data: `${ano}-${mesAnterior ? '02-26' : '03-01'}`, opcao: mesAnterior ? '24h' : '12d',
+      situacao: 'programado', funcao: 'enfermeiro', motivo: 'reforco', revisao: 1, criadoPor: usuarioA });
+    const bloqueada = await http.get(`/trocas/${troca.id}/validacao`).set(auth(tokenCoord)).expect(200);
+    expect(bloqueada.body.impedimentos).toEqual(expect.arrayContaining([expect.objectContaining({ codigo: 'EXTRA_CONFLITANTE' })]));
+    await db.collection('extrasProgramados').updateOne({ _id: reservaId }, { $set: { data: `${ano}-${mesAnterior ? '02-25' : '03-02'}` } });
+    expect((await http.get(`/trocas/${troca.id}/validacao`).set(auth(tokenCoord)).expect(200)).body.impedimentos).toEqual([]);
+    await db.collection('extrasProgramados').deleteOne({ _id: reservaId });
+    let extraParaConciliar = '';
+    if (acao === 'conciliação') {
+      const extra = await http.post('/extras').set(auth(tokenCoord)).send({ substitutoId: String(profA),
+        setorId: String(setor), data: `${ano}-03-10`, opcao: '12d', funcao: 'enfermeiro', motivo: 'reforco' });
+      expect({ status: extra.status, body: extra.body }).toMatchObject({ status: 201 });
+      extraParaConciliar = String(extra.body._id);
+      expect((await http.get(`/trocas/${troca.id}/validacao`).set(auth(tokenCoord)).expect(200)).body.impedimentos).toEqual([]);
+    }
+    let restricaoParaAlterar = '';
+    if (acao === 'restrição excluir disponível') {
+      const dia = new Date(Date.UTC(ano, 1, 28)).getUTCDay();
+      const dados = { tipo: 'disponivel', inicio: `${ano}-02-01T00:00:00.000Z`, fim: `${ano}-02-28T23:59:59.999Z`, turno: 'diurno' };
+      const disponivel = await http.post(`/profissionais/${profA}/restricoes`).set(auth(tokenCoord)).send({ ...dados, diasSemana: [dia] });
+      expect({ status: disponivel.status, body: disponivel.body }).toMatchObject({ status: 201 });
+      restricaoParaAlterar = String(disponivel.body._id);
+      const outra = await http.post(`/profissionais/${profA}/restricoes`).set(auth(tokenCoord)).send({ ...dados, diasSemana: [(dia + 1) % 7] });
+      expect({ status: outra.status, body: outra.body }).toMatchObject({ status: 201 });
+      expect((await http.get(`/trocas/${troca.id}/validacao`).set(auth(tokenCoord)).expect(200)).body.impedimentos).toEqual([]);
+    } else if (acao.startsWith('restrição') && !acao.startsWith('restrição criar')) {
+      const restricao = await http.post(`/profissionais/${profA}/restricoes`).set(auth(tokenCoord)).send({
+        tipo: 'indisponivel', inicio: `${ano}-02-15T00:00:00.000Z`, fim: `${ano}-02-15T23:59:59.999Z`,
+      });
+      expect({ status: restricao.status, body: restricao.body }).toMatchObject({ status: 201 });
+      restricaoParaAlterar = String(restricao.body._id);
+      expect((await http.get(`/trocas/${troca.id}/validacao`).set(auth(tokenCoord)).expect(200)).body.impedimentos).toEqual([]);
+    }
+    const regras = app.get(TrocasService);
+    const original = regras.validarNoBanco.bind(regras);
+    let chegou!: () => void, liberar!: () => void;
+    const chegouValidacao = new Promise<void>((resolve) => { chegou = resolve; });
+    const barreira = new Promise<void>((resolve) => { liberar = resolve; });
+    const pausa = jest.spyOn(regras, 'validarNoBanco').mockImplementation(async (...args) => {
+      const resultado = await original(...args);
+      if (primeiro === 'aprovação' && String(args[0]) === String(troca.id) && args[1]) { chegou(); await barreira; }
+      return resultado;
+    });
+    const escalas = app.get(EscalasService);
+    const restricoes = app.get(RestricoesService);
+    const vinculosAtuais = restricoes['vinculosAtuais'].bind(restricoes);
+    let segundaIniciada!: () => void;
+    const chegouSegunda = new Promise<void>((resolve) => { segundaIniciada = resolve; });
+    restricoes['vinculosAtuais'] = async (...args) => {
+      const resultado = await vinculosAtuais(...args);
+      if (primeiro === 'aprovação' && acao.startsWith('restrição')) segundaIniciada();
+      return resultado;
+    };
+    const executarMutacao = restricoes['executarMutacao'].bind(restricoes);
+    restricoes['executarMutacao'] = (operacao) => executarMutacao(async (session) => {
+      const resultado = await operacao(session);
+      if (primeiro === 'edição' && acao.startsWith('restrição')) { chegou(); await barreira; }
+      return resultado;
+    });
+    const extrasService = app.get(ExtrasService);
+    const validarExtra = extrasService.validar.bind(extrasService);
+    const pausaExtra = jest.spyOn(extrasService, 'validar').mockImplementation(async (...args) => {
+      await validarExtra(...args);
+      if (primeiro === 'edição' && acao.startsWith('extra fronteira')) { chegou(); await barreira; }
+    });
+    const executarConciliacao = extrasService['executarConciliacao'].bind(extrasService);
+    extrasService['executarConciliacao'] = async (...args) => {
+      const resultado = await executarConciliacao(...args);
+      if (primeiro === 'edição' && acao === 'conciliação' && String(args[0]._id) === extraParaConciliar) { chegou(); await barreira; }
+      return resultado;
+    };
+    const validarPlantao = escalas['validarPlantao'].bind(escalas);
+    const validarEscalaAtual = escalas['validarEscalaAtual'].bind(escalas);
+    const errosDoLote = escalas['errosDoLote'].bind(escalas);
+    escalas['errosDoLote'] = async (...args) => {
+      const resultado = await errosDoLote(...args);
+      if (primeiro === 'edição' && acao === 'lote' && String(args[0]._id) === String(adjacente)) { chegou(); await barreira; }
+      return resultado;
+    };
+    escalas['validarPlantao'] = async (...args) => {
+      await validarPlantao(...args);
+      if (primeiro === 'edição' && String(args[0]._id) === String(adjacente)) { chegou(); await barreira; }
+    };
+    escalas['validarEscalaAtual'] = async (...args) => {
+      const resultado = await validarEscalaAtual(...args);
+      if (primeiro === 'edição' && acao === 'publicação' && String(args[0]._id) === String(adjacente)) { chegou(); await barreira; }
+      if (primeiro === 'aprovação' && acao === 'publicação' && String(args[0]._id) === String(adjacente)) segundaIniciada();
+      return resultado;
+    };
+    const aprovar = () => http.post(`/trocas/${troca.id}/aprovar`).set(auth(tokenCoord)).send({ revisaoEsperada: 1, operacaoId: randomUUID() }).then((res) => res);
+    const editar = () => {
+      if (acao === 'publicação') return http.post(`/escalas/${adjacente}/publicar`).set(auth(tokenCoord)).send({ revisaoEsperada: 1, confirmarPendencias: true }).then((res) => res);
+      if (acao === 'conciliação') return http.post(`/extras/${extraParaConciliar}/conciliar`).set(auth(tokenCoord)).send({ escalaId: String(adjacente) }).then((res) => res);
+      if (acao.startsWith('extra fronteira')) return http.post('/extras').set(auth(tokenCoord)).send({
+        substitutoId: String(profA), setorId: String(setor), data: acao === 'extra fronteira 24h' ? `${ano}-02-26` : `${ano}-03-01`, opcao: acao === 'extra fronteira 24h' ? '24h' : '12d', funcao: 'enfermeiro', motivo: 'reforco',
+      }).then((res) => res);
+      if (acao === 'lote') return http.post(`/escalas/${adjacente}/plantoes/lote`).set(auth(tokenCoord)).send({
+        revisaoEsperada: 1, alteracoes: [{ setorId: String(setor), data: `${ano}-03-01`, opcao: '12d', tipo: 'regular',
+          equipe: [{ profissionalId: String(profA), funcao: 'enfermeiro' }], coberturaReconhecida: true }],
+      }).then((res) => res);
+      if (acao.startsWith('restrição criar')) return http.post(`/profissionais/${profA}/restricoes`).set(auth(tokenCoord)).send({
+        tipo: 'indisponivel', inicio: `${ano}-02-${compativel ? '20' : '28'}T00:00:00.000Z`, fim: `${ano}-02-${compativel ? '20' : '28'}T23:59:59.999Z`,
+      }).then((res) => res);
+      if (acao.startsWith('restrição excluir')) return http.delete(`/profissionais/${profA}/restricoes/${restricaoParaAlterar}`).set(auth(tokenCoord)).then((res) => res);
+      if (acao.startsWith('restrição')) return http.patch(`/profissionais/${profA}/restricoes/${restricaoParaAlterar}`).set(auth(tokenCoord)).send({
+        inicio: `${ano}-02-${acao === 'restrição incompatível' ? '28' : '20'}T00:00:00.000Z`,
+        fim: `${ano}-02-${acao === 'restrição incompatível' ? '28' : '20'}T23:59:59.999Z`,
+      }).then((res) => res);
+      const requisicao = acao === 'titularidade' ? http.patch(`/escalas/${adjacente}/plantoes/${plantaoAdjacente}`) : http.post(`/escalas/${adjacente}/plantoes`);
+      return requisicao.set(auth(tokenCoord)).send({
+        revisaoEsperada: 1, setorId: String(setor), data: `${ano}-${mesAnterior ? '02-28' : compativel ? '03-10' : '03-01'}`, opcao: '12d', tipo: 'regular',
+        equipe: [{ profissionalId: String(profA), funcao: 'enfermeiro' }], coberturaReconhecida: true,
+      }).then((res) => res);
+    };
+    let restaurarAgenda: (() => void) | undefined;
+    try {
+      const primeira = primeiro === 'aprovação' ? aprovar() : editar();
+      await chegouValidacao;
+      const colecaoAgendas = extrasService['connection'].collection('profissionaisDaSaude');
+      let chegouBloqueio!: () => void;
+      const segundaNoBloqueio = new Promise<void>((resolve) => { chegouBloqueio = resolve; });
+      const updateAgenda = colecaoAgendas.updateOne.bind(colecaoAgendas);
+      const usaBarreiraAgenda = primeiro === 'edição' || (!acao.startsWith('restrição') && acao !== 'publicação');
+      const interceptacaoAgenda = usaBarreiraAgenda ? jest.spyOn(colecaoAgendas, 'updateOne').mockImplementation((...args) => {
+        chegouBloqueio();
+        return updateAgenda(...args);
+      }) : undefined;
+      restaurarAgenda = () => interceptacaoAgenda?.mockRestore();
+      const segunda = primeiro === 'aprovação' ? editar() : aprovar();
+      if (usaBarreiraAgenda) await segundaNoBloqueio;
+      else await chegouSegunda;
+      liberar();
+      const [resultadoPrimeiro, resultadoSegundo] = await Promise.all([primeira, segunda]);
+      interceptacaoAgenda?.mockRestore();
+      expect({ status: resultadoPrimeiro.status, body: resultadoPrimeiro.body }).toMatchObject({ status: primeiro === 'aprovação' || acao !== 'inclusão' && !acao.startsWith('extra fronteira') && !acao.startsWith('restrição criar') ? 200 : 201 });
+      expect({ status: resultadoSegundo.status, body: resultadoSegundo.body }).toMatchObject({
+        status: compativel ? primeiro === 'aprovação' && (acao === 'inclusão' || acao.startsWith('restrição criar')) ? 201 : 200 : acao.includes('restrição') && primeiro === 'aprovação' ? 409 : 422,
+      });
+      if (!compativel) expect(JSON.stringify(resultadoSegundo.body)).toMatch(/descanso|intervalo insuficiente|indispon|extra/i);
+      if (acao.startsWith('extra fronteira')) {
+        expect(await db.collection('extrasProgramados').countDocuments({ substitutoId: profA, data: acao === 'extra fronteira 24h' ? `${ano}-02-26` : `${ano}-03-01` })).toBe(primeiro === 'edição' ? 1 : 0);
+      }
+      const aprovada = primeiro === 'aprovação' || compativel;
+      expect(String((await db.collection('profissionaisRelacionados').findOne({ _id: vb }))!.profissionalId)).toBe(String(aprovada ? profA : profB));
+      expect(await db.collection('auditoriaTrocas').countDocuments({ solicitacaoId: troca.id })).toBe(aprovada ? 1 : 0);
+      expect(await db.collection('notificacoesTroca').countDocuments({ solicitacaoId: troca.id })).toBe(aprovada ? 2 : 0);
+      expect(await db.collection('versoesEscala').countDocuments({ escalaId: escala })).toBe(aprovada ? 2 : 1);
+      if (!acao.startsWith('restrição') && !acao.startsWith('extra fronteira')) expect(await db.collection('plantoes').countDocuments({ escalaId: adjacente })).toBe(primeiro === 'edição' || compativel || acao === 'titularidade' ? 1 : 0);
+      if (acao.startsWith('restrição')) {
+        const restricao = await db.collection('restricoes').findOne(acao.startsWith('restrição criar')
+          ? { profissionalId: profA }
+          : { _id: new mongoose.Types.ObjectId(restricaoParaAlterar) });
+        if (acao === 'restrição excluir' || (acao === 'restrição excluir disponível' && primeiro === 'edição')) expect(restricao).toBeNull();
+        else if (acao === 'restrição excluir disponível') expect(restricao).not.toBeNull();
+        else if (acao === 'restrição criar incompatível' && primeiro === 'aprovação') expect(restricao).toBeNull();
+        else expect(restricao?.inicio.toISOString().slice(0, 10)).toBe(`${ano}-02-${acao === 'restrição incompatível' ? primeiro === 'aprovação' ? '15' : '28' : acao === 'restrição criar incompatível' ? '28' : '20'}`);
+      }
+      if (acao === 'titularidade') expect(String((await db.collection('profissionaisRelacionados').findOne({ plantaoId: plantaoAdjacente }))!.profissionalId)).toBe(String(primeiro === 'edição' ? profA : profC));
+      expect(await db.collection('versoesEscala').findOne({ escalaId: escala, numero: 1 })).toEqual(snapshotAnterior);
+      if (acao === 'publicação') expect(await db.collection('versoesEscala').countDocuments({ escalaId: adjacente })).toBe(1);
+      if (acao === 'conciliação') {
+        const extra = await db.collection('extrasProgramados').findOne({ _id: new mongoose.Types.ObjectId(extraParaConciliar) });
+        expect(String(extra?.substitutoId)).toBe(String(profA));
+        expect(String((await db.collection('profissionaisRelacionados').findOne({ _id: extra?.plantaoProfissionalId }))?.profissionalId)).toBe(String(profA));
+      }
+    } finally { liberar(); restaurarAgenda?.(); pausa.mockRestore(); pausaExtra.mockRestore(); escalas['validarPlantao'] = validarPlantao; escalas['validarEscalaAtual'] = validarEscalaAtual; escalas['errosDoLote'] = errosDoLote; extrasService['executarConciliacao'] = executarConciliacao; restricoes['executarMutacao'] = executarMutacao; restricoes['vinculosAtuais'] = vinculosAtuais; }
+  });
+
+  it.each([['escala', 2095, false], ['restrição', 2096, false], ['escala', 2090, true], ['restrição', 2092, true]] as const)(
+    'revalida restrição concorrente com edição do mesmo plantão: %s primeiro, ano %i, lote %s',
+    async (primeiro, ano, lote) => {
+      const db = mongo.db();
+      const escala = new mongoose.Types.ObjectId();
+      const plantao = new mongoose.Types.ObjectId();
+      const vinculo = new mongoose.Types.ObjectId();
+      await http.get(`/configuracoes?ano=${ano}&mes=5`).set(auth(tokenCoord)).expect(200);
+      await db.collection('escalas').insertOne({ _id: escala, administradorId, ano, mes: 5, status: 'rascunho', revisao: 1, versaoPublicada: 0, dataCriacao: new Date(), geracao: {} });
+      await db.collection('plantoes').insertOne({ _id: plantao, escalaId: escala, setorId, data: new Date(`${ano}-05-10T00:00:00Z`), horarioInicio: '07:00', horarioFim: '19:00', duracaoHoras: 12, tipo: 'regular' });
+      await db.collection('profissionaisRelacionados').insertOne({ _id: vinculo, plantaoId: plantao, profissionalId: ids.profissionalA, funcao: 'enfermeiro', lideranca: false, origemCobertura: 'regular' });
+      const escalas = app.get(EscalasService);
+      const restricoes = app.get(RestricoesService);
+      const validarPlantao = escalas['validarPlantao'].bind(escalas);
+      const errosDoLote = escalas['errosDoLote'].bind(escalas);
+      const escalaEditavel = escalas['escalaEditavel'].bind(escalas);
+      const executarMutacao = restricoes['executarMutacao'].bind(restricoes);
+      const vinculosAtuais = restricoes['vinculosAtuais'].bind(restricoes);
+      let chegouPrimeira!: () => void, chegouSegunda!: () => void, liberar!: () => void;
+      const primeiraPronta = new Promise<void>((resolve) => { chegouPrimeira = resolve; });
+      const segundaPronta = new Promise<void>((resolve) => { chegouSegunda = resolve; });
+      const barreira = new Promise<void>((resolve) => { liberar = resolve; });
+      escalas['validarPlantao'] = async (...args) => {
+        const resultado = await validarPlantao(...args);
+        if (!lote && primeiro === 'escala' && String(args[0]._id) === String(escala)) { chegouPrimeira(); await barreira; }
+        return resultado;
+      };
+      escalas['errosDoLote'] = async (...args) => {
+        const resultado = await errosDoLote(...args);
+        if (lote && primeiro === 'escala' && String(args[0]._id) === String(escala)) { chegouPrimeira(); await barreira; }
+        return resultado;
+      };
+      escalas['escalaEditavel'] = async (...args) => {
+        const resultado = await escalaEditavel(...args);
+        if (primeiro === 'restrição' && String(args[0]) === String(escala)) chegouSegunda();
+        return resultado;
+      };
+      restricoes['executarMutacao'] = async (operacao) => executarMutacao(async (session) => {
+        const resultado = await operacao(session);
+        if (primeiro === 'restrição') { chegouPrimeira(); await barreira; }
+        return resultado;
+      });
+      restricoes['vinculosAtuais'] = async (...args) => {
+        const resultado = await vinculosAtuais(...args);
+        if (primeiro === 'escala') chegouSegunda();
+        return resultado;
+      };
+      const editar = () => {
+        const alteracao = { setorId: String(setorId), data: `${ano}-05-20`, opcao: '12d', tipo: 'regular',
+          equipe: [{ profissionalId: String(ids.profissionalA), funcao: 'enfermeiro' }], coberturaReconhecida: true };
+        return lote
+          ? http.post(`/escalas/${escala}/plantoes/lote`).set(auth(tokenCoord)).send({ revisaoEsperada: 1, alteracoes: [{ ...alteracao, plantaoId: String(plantao) }] }).then((res) => res)
+          : http.patch(`/escalas/${escala}/plantoes/${plantao}`).set(auth(tokenCoord)).send({ ...alteracao, revisaoEsperada: 1 }).then((res) => res);
+      };
+      const restringir = () => http.post(`/profissionais/${ids.profissionalA}/restricoes`).set(auth(tokenCoord)).send({
+        tipo: 'indisponivel', inicio: `${ano}-05-20T00:00:00.000Z`, fim: `${ano}-05-20T23:59:59.999Z`,
+      }).then((res) => res);
+      try {
+        const primeira = primeiro === 'escala' ? editar() : restringir();
+        await primeiraPronta;
+        const segunda = primeiro === 'escala' ? restringir() : editar();
+        await segundaPronta;
+        liberar();
+        const [resultadoPrimeiro, resultadoSegundo] = await Promise.all([primeira, segunda]);
+        expect(resultadoPrimeiro.status).toBe(primeiro === 'escala' ? 200 : 201);
+        expect(resultadoSegundo.status).toBe(primeiro === 'escala' ? 409 : 422);
+        const plantaoFinal = await db.collection('plantoes').findOne({ _id: plantao });
+        const vinculoFinal = await db.collection('profissionaisRelacionados').findOne({ plantaoId: plantao, profissionalId: ids.profissionalA });
+        expect(plantaoFinal?.data.toISOString().slice(0, 10)).toBe(`${ano}-05-${primeiro === 'escala' ? '20' : '10'}`);
+        expect(String(vinculoFinal?._id) === String(vinculo)).toBe(primeiro === 'restrição');
+        expect(await db.collection('restricoes').countDocuments({ profissionalId: ids.profissionalA, inicio: new Date(`${ano}-05-20T00:00:00Z`) })).toBe(primeiro === 'restrição' ? 1 : 0);
+      } finally {
+        liberar();
+        escalas['validarPlantao'] = validarPlantao;
+        escalas['errosDoLote'] = errosDoLote;
+        escalas['escalaEditavel'] = escalaEditavel;
+        restricoes['executarMutacao'] = executarMutacao;
+        restricoes['vinculosAtuais'] = vinculosAtuais;
+      }
+    },
+  );
+
   it('exige confirmação operacional de transações antes de decidir em produção', async () => {
     const troca = await criarSolicitacaoAceitaFixture(mongo.db(), { ano: 2026, mes: 11, solicitanteProfissionalId: ids.profissionalA,
       profissionalSolicitadoId: ids.profissionalB, vinculoSolicitanteId: ids.vinculoA, vinculoSolicitadoId: ids.vinculoB });

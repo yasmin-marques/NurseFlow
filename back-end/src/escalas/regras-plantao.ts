@@ -11,6 +11,20 @@ import {
 } from './montar-problema';
 import { TipoPlantao } from './schemas';
 import { utcDate } from '../common/utils/date';
+import type { Types } from 'mongoose';
+
+export function mapearSetoresCobertura(
+  setores: { _id: Types.ObjectId; nome: string; plantao24h: { enfermeiros: number; tecnicos: number } }[],
+  subsetores: { _id: Types.ObjectId; setorId: Types.ObjectId; nome: string; plantao24h: { tecnicos: number } }[],
+) {
+  return setores.map((setor) => ({
+    id: String(setor._id),
+    nome: setor.nome,
+    plantao24h: setor.plantao24h,
+    subsetores: subsetores.filter((subsetor) => String(subsetor.setorId) === String(setor._id))
+      .map((subsetor) => ({ id: String(subsetor._id), nome: subsetor.nome, tecnicos: subsetor.plantao24h.tecnicos })),
+  }));
+}
 
 export interface AlocacaoPlantaoValidacao {
   profissional: ProfissionalEntrada;
@@ -247,7 +261,7 @@ function inicioEmMs(data: Date, horario: string): number {
   return utcDate(data.getUTCFullYear(), data.getUTCMonth(), data.getUTCDate(), hora, minuto).getTime();
 }
 
-function parDiurnoNoturnoPermitido(
+export function parDiurnoNoturnoPermitido(
   anterior: Pick<AlocacaoPlantaoValidacao, 'data' | 'horarioInicio' | 'duracaoHoras'>,
   seguinte: Pick<AlocacaoPlantaoValidacao, 'data' | 'horarioInicio' | 'duracaoHoras'>,
 ): boolean {

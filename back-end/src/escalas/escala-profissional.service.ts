@@ -6,9 +6,9 @@ import { Profissional } from '../profissionais/schemas/profissional.schema';
 import { Setor } from '../setores/schemas/setor.schema';
 import { Usuario } from '../usuarios/schemas/usuario.schema';
 import { OrigemCobertura, Escala, Plantao, PlantaoProfissional, StatusEscala, VersaoEscala } from './schemas';
+import { inicioPlantaoFortaleza } from '../common/utils/date';
 
 /** Os horários dos plantões são locais (Fortaleza, UTC-3, sem horário de verão). */
-const OFFSET_LOCAL_MS = 3 * 3_600_000;
 const HORA_MS = 3_600_000;
 const JANELA_PROXIMOS_MESES = 12;
 const JANELA_ANTERIORES_MESES = 24;
@@ -37,9 +37,7 @@ function turnoDe(plantao: Pick<Plantao, 'horarioInicio' | 'duracaoHoras'>): Turn
 }
 
 function inicioEFim(plantao: PlantaoSnapshot): { inicio: number; fim: number } {
-  const [h, m] = (plantao.horarioInicio ?? '00:00').split(':').map(Number);
-  const dia = new Date(plantao.data);
-  const inicio = Date.UTC(dia.getUTCFullYear(), dia.getUTCMonth(), dia.getUTCDate(), h, m) + OFFSET_LOCAL_MS;
+  const inicio = inicioPlantaoFortaleza(plantao.data, plantao.horarioInicio ?? '00:00').getTime();
   return { inicio, fim: inicio + (plantao.duracaoHoras ?? 0) * HORA_MS };
 }
 

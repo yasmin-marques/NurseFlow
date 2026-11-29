@@ -27,6 +27,21 @@ O sistema MUST autenticar Enfermeiro e Técnico e associar cada operação ao pr
 
 O sistema MUST oferecer somente plantões próprios ainda não iniciados na versão oficial vigente e pares colega–plantão elegíveis. MUST avaliar a permuta inteira para ambos os profissionais, respeitando formação e função dos vínculos, competência mensal, disponibilidade, restrições, descanso, sobreposição, carga e cobertura segundo as regras da escala.
 
+#### Scenario: Cobertura em setor com subsetores
+
+- **WHEN** a Coordenação valida uma troca em setor que possui subsetores ativos com quantitativos de técnicos
+- **THEN** a cobertura antes e depois identifica as pendências por subsetor, data, turno e formação, sem confundir uma falta de um subsetor com a de outro
+
+#### Scenario: Edição concorrente de escala adjacente
+
+- **WHEN** a aprovação disputa com a inclusão ou edição de plantão de um profissional envolvido em competência adjacente
+- **THEN** a operação que revalidar após a outra confirmação considera o descanso em ambas as fronteiras do mês e impede uma combinação incompatível
+
+#### Scenario: Restrição alterada durante a aprovação
+
+- **WHEN** a criação, edição ou exclusão de uma restrição disputa com a aprovação e o profissional recebe um novo vínculo durante a operação
+- **THEN** a mutação da restrição reavalia a disponibilidade do novo plantão e é revertida se o tornaria indisponível
+
 #### Scenario: Escolher o plantão a oferecer
 
 - **WHEN** o Enfermeiro inicia Nova solicitação
@@ -41,6 +56,40 @@ O sistema MUST oferecer somente plantões próprios ainda não iniciados na vers
 
 - **WHEN** o colega não pode assumir a função de um dos vínculos ou a permuta projetada viola o descanso ou outra regra obrigatória
 - **THEN** o par não é oferecido como opção elegível e o envio direto pela API é recusado sem criar pedido
+
+#### Scenario: Janela e início dos plantões
+
+- **WHEN** o plantão do colega está fora da janela configurada de abertura
+- **THEN** a busca não oferece o par e o envio é bloqueado, usando o horário de Fortaleza
+- **AND** o aceite e a aprovação não são bloqueados apenas porque o pedido saiu dessa janela ou a configuração mudou após o envio
+- **AND** todas as etapas bloqueiam plantões já iniciados e revalidam as demais regras obrigatórias
+
+#### Scenario: Outra alocação na data de destino
+
+- **WHEN** após remover os dois vínculos originais qualquer participante mantém outra alocação na data do plantão que assumiria
+- **THEN** a troca é bloqueada na busca e no envio, aceite e aprovação, inclusive para regular e extra no mesmo dia, como proteção temporária
+
+#### Scenario: Reserva ativa de extra
+
+- **WHEN** um participante tem extra programado ativo, conciliado ou não, que conflita com o plantão que receberia
+- **THEN** a busca e as validações de envio, aceite e aprovação bloqueiam a permuta, inclusive por descanso entre datas e competências
+- **AND** a reserva não é transferida ou alterada pela troca
+
+#### Scenario: Extra programado associado ao vínculo
+
+- **WHEN** qualquer vínculo da permuta contém referência a extra programado ou é referenciado por uma programação, inclusive inexistente, inconsistente ou cancelada
+- **THEN** sua transferência é bloqueada na busca e revalidada no envio, aceite e aprovação, sem alterar a programação nem presumir consentimento
+
+#### Scenario: Extra sem programação vinculada em data livre
+
+- **WHEN** um plantão extra inferido não tem referência direta ou reversa de programação e a permuta satisfaz as demais regras
+- **THEN** a natureza extra, por si só, não impede a troca
+
+#### Scenario: Exceção formal e decisões pendentes
+
+- **WHEN** se avalia a RN018 e a US25
+- **THEN** a exceção de descanso contempla regular diurno de 12h seguido de extra noturno de 12h comprovadamente programado para o profissional na mesma data; tipo extra ou referência isolada não constituem prova
+- **AND** permanecem para decisão da Coordenação a comprovação da programação, eventual transferência e consentimento, tratamento de referências canceladas ou inconsistentes, extra diurno seguido de regular noturno e dois extras
 
 #### Scenario: Não há opção válida
 

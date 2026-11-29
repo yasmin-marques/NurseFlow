@@ -39,46 +39,91 @@ export function MyExchangesPage({ exchangeId }: { exchangeId?: string | null }) 
   const [busy, setBusy] = useState(false)
   const [step, setStep] = useState(0)
   const [myShifts, setMyShifts] = useState<ShiftChoice[]>([])
+  const [shiftsState, setShiftsState] = useState<'loading' | 'success' | 'error'>('loading')
+  const [shiftsError, setShiftsError] = useState('')
   const [myShift, setMyShift] = useState<ShiftChoice | null>(null)
   const [candidates, setCandidates] = useState<ShiftChoice[]>([])
   const [candidate, setCandidate] = useState<ShiftChoice | null>(null)
   const [candidateLoading, setCandidateLoading] = useState(false)
+  const [candidateLoadFailed, setCandidateLoadFailed] = useState(false)
+  const [candidateError, setCandidateError] = useState('')
   const [openedExchange, setOpenedExchange] = useState<MyExchange | null>(null)
   const [expandedExchanges, setExpandedExchanges] = useState<Set<string>>(() => new Set())
   const dialogOpener = useRef<HTMLButtonElement | null>(null)
+  const shiftsRequest = useRef(0)
+  const candidatesRequest = useRef(0)
+  const shiftsController = useRef<AbortController | null>(null)
+  const candidatesController = useRef<AbortController | null>(null)
+  const listRequest = useRef(0)
+  const actionBusy = useRef(false)
+  const operations = useRef(new Map<string, string>())
+  const operationId = (key: string) => {
+    let id = operations.current.get(key)
+    if (!id) { id = crypto.randomUUID(); operations.current.set(key, id) }
+    return id
+  }
 
   const reload = useCallback(async () => {
+    const requestId = ++listRequest.current
     setLoading(true); setError(null)
-    try { setItems((await listarMinhasTrocas(tab)).itens) } catch (reason) { setError(reason instanceof Error ? reason.message : 'Não foi possível carregar suas trocas.') } finally { setLoading(false) }
+    try { const result = await listarMinhasTrocas(tab); if (requestId === listRequest.current) setItems(result.itens) } catch (reason) { if (requestId === listRequest.current) setError(reason instanceof Error ? reason.message : 'Não foi possível carregar suas trocas.') } finally { if (requestId === listRequest.current) setLoading(false) }
   }, [tab])
-  useEffect(() => { void reload() }, [reload])
-  useEffect(() => { let active = true; listarMeusPlantoes().then((result) => { if (active) setMyShifts(result.itens) }).catch(() => { if (active) setMyShifts([]) }); return () => { active = false } }, [])
+  useEffect(() => { void reload(); return () => { listRequest.current++ } }, [reload])
+  useEffect(() => () => { shiftsRequest.current++; candidatesRequest.current++; shiftsController.current?.abort(); candidatesController.current?.abort() }, [])
   useEffect(() => { if (!exchangeId) return; let active = true; obterMinhaTroca(exchangeId).then((result) => { if (active) setOpenedExchange(result) }).catch((reason) => { if (active) setError(reason instanceof Error ? reason.message : 'Não foi possível abrir esta troca.') }); return () => { active = false } }, [exchangeId])
   useEffect(() => { if (!dialog) dialogOpener.current?.focus() }, [dialog])
 
-  const startRequest = () => { setStep(1); setMyShift(null); setCandidate(null); setCandidates([]); setError(null); setNotice(null) }
+  const loadShifts = async () => {
+    shiftsController.current?.abort()
+    const controller = new AbortController()
+    shiftsController.current = controller
+    const requestId = ++shiftsRequest.current
+    setShiftsState('loading'); setShiftsError('')
+    try {
+      const result = await listarMeusPlantoes(controller.signal)
+      if (requestId === shiftsRequest.current) { setMyShifts(result.itens); setShiftsState('success') }
+    } catch (reason) {
+      if (requestId === shiftsRequest.current) { setShiftsError(reason instanceof Error ? reason.message : 'Não foi possível carregar seus plantões.'); setShiftsState('error') }
+    }
+  }
+  const startRequest = () => { candidatesRequest.current++; candidatesController.current?.abort(); setStep(1); setMyShift(null); setCandidate(null); setCandidates([]); setError(null); setNotice(null); void loadShifts() }
+  const closeRequest = () => { shiftsRequest.current++; candidatesRequest.current++; shiftsController.current?.abort(); candidatesController.current?.abort(); setStep(0); setError(null) }
   const chooseShift = async (value: ShiftChoice) => {
-    setMyShift(value); setCandidate(null); setStep(2); setCandidateLoading(true); setError(null)
-    try { setCandidates((await listarCandidatosTroca(value.vinculoId)).itens) } catch (reason) { setError(reason instanceof Error ? reason.message : 'Não foi possível carregar os colegas e plantões.') } finally { setCandidateLoading(false) }
+    candidatesController.current?.abort()
+    const controller = new AbortController()
+    candidatesController.current = controller
+    const requestId = ++candidatesRequest.current
+    setMyShift(value); setCandidate(null); setCandidates([]); setStep(2); setCandidateLoading(true); setCandidateLoadFailed(false); setError(null)
+    setCandidateError('')
+    try {
+      const result = await listarCandidatosTroca(value.vinculoId, controller.signal)
+      if (requestId === candidatesRequest.current) setCandidates(result.itens)
+    } catch (reason) {
+      if (requestId === candidatesRequest.current) { setCandidateLoadFailed(true); setCandidateError(reason instanceof Error ? reason.message : 'Não foi possível carregar os colegas e plantões.') }
+    } finally {
+      if (requestId === candidatesRequest.current) setCandidateLoading(false)
+    }
   }
   const send = async () => {
-    if (!myShift || !candidate) return
-    setBusy(true); setError(null)
-    try { await criarMinhaTroca({ vinculoSolicitanteId: myShift.vinculoId, vinculoSolicitadoId: candidate.vinculoId, versaoOficialEsperada: myShift.versaoOficialEsperada, operacaoId: crypto.randomUUID() }); setNotice('Solicitação enviada. A escala oficial permanece inalterada.'); window.dispatchEvent(new Event('nurseflow:professional-exchanges-updated')); setStep(0); setTab('enviadas') } catch (reason) { setError(reason instanceof Error ? reason.message : 'Não foi possível enviar. Atualize e tente novamente.') } finally { setBusy(false) }
+    if (!myShift || !candidate || actionBusy.current) return
+    const key = `solicitar:${myShift.vinculoId}:${candidate.vinculoId}:${myShift.versaoOficialEsperada}`
+    actionBusy.current = true; setBusy(true); setError(null)
+    try { await criarMinhaTroca({ vinculoSolicitanteId: myShift.vinculoId, vinculoSolicitadoId: candidate.vinculoId, versaoOficialEsperada: myShift.versaoOficialEsperada, operacaoId: operationId(key) }); operations.current.delete(key); setNotice('Solicitação enviada. A escala oficial permanece inalterada.'); window.dispatchEvent(new Event('nurseflow:professional-exchanges-updated')); setStep(0); if (tab === 'enviadas') void reload(); else { listRequest.current++; setLoading(true); setTab('enviadas') } } catch (reason) { setError(reason instanceof Error ? reason.message : 'Não foi possível enviar. Atualize e tente novamente.') } finally { actionBusy.current = false; setBusy(false) }
   }
   const confirm = async () => {
-    if (!dialog) return
-    setBusy(true); setError(null)
-    try { await executarAcaoTroca(dialog.item.id, dialog.action === 'aceitar' ? 'aceite' : dialog.action === 'recusar' ? 'recusar' : 'cancelar', crypto.randomUUID()); setNotice(dialog.action === 'aceitar' ? 'Solicitação aceita. Aguardando Coordenação.' : dialog.action === 'recusar' ? 'Solicitação recusada.' : 'Solicitação cancelada.'); window.dispatchEvent(new Event('nurseflow:professional-exchanges-updated')); setDialog(null); await reload() } catch (reason) { setError(reason instanceof Error ? reason.message : 'Não foi possível concluir. Atualize e tente novamente.') } finally { setBusy(false) }
+    if (!dialog || actionBusy.current) return
+    const key = `${dialog.item.id}:${dialog.action}`
+    actionBusy.current = true; setBusy(true); setError(null)
+    try { const result = await executarAcaoTroca(dialog.item.id, dialog.action === 'aceitar' ? 'aceite' : dialog.action === 'recusar' ? 'recusar' : 'cancelar', operationId(key)); setOpenedExchange((current) => current?.id === result.id ? result : current); operations.current.delete(key); setNotice(dialog.action === 'aceitar' ? 'Solicitação aceita. Aguardando Coordenação.' : dialog.action === 'recusar' ? 'Solicitação recusada.' : 'Solicitação cancelada.'); window.dispatchEvent(new Event('nurseflow:professional-exchanges-updated')); setDialog(null); await reload() } catch (reason) { setError(reason instanceof Error ? reason.message : 'Não foi possível concluir. Atualize e tente novamente.') } finally { actionBusy.current = false; setBusy(false) }
   }
 
   return <main className="mx-auto min-h-full w-full max-w-6xl px-5 py-7 sm:px-8 sm:py-9">
-    <header className="flex flex-wrap items-end justify-between gap-4"><div><p className="text-xs font-bold uppercase tracking-[0.13em] text-primary">Área do profissional</p><h1 className="mt-1 text-3xl font-bold tracking-tight text-text">Minhas trocas</h1><p className="mt-2 text-sm text-text-muted">Combine a troca com um colega. A escala só muda após decisão da Coordenação.</p></div>{step === 0 ? <button type="button" onClick={startRequest} className="min-h-11 rounded-lg bg-primary px-5 text-sm font-bold text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary">Nova solicitação</button> : <button type="button" onClick={() => setStep(0)} disabled={busy} className="min-h-11 rounded-lg border border-border px-4 text-sm font-semibold text-text">Voltar às trocas</button>}</header>
+    <header className="flex flex-wrap items-end justify-between gap-4"><div><p className="text-xs font-bold uppercase tracking-[0.13em] text-primary">Área do profissional</p><h1 className="mt-1 text-3xl font-bold tracking-tight text-text">Minhas trocas</h1><p className="mt-2 text-sm text-text-muted">Combine a troca com um colega. A escala só muda após decisão da Coordenação.</p></div>{step === 0 ? <button type="button" onClick={startRequest} className="min-h-11 rounded-lg bg-primary px-5 text-sm font-bold text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary">Nova solicitação</button> : <button type="button" onClick={closeRequest} disabled={busy} className="min-h-11 rounded-lg border border-border px-4 text-sm font-semibold text-text">Voltar às trocas</button>}</header>
     {notice ? <p role="status" className={`mt-5 rounded-xl px-4 py-3 text-sm font-semibold ${notice === 'Solicitação recusada.' ? 'bg-danger/10 text-danger' : 'bg-secondary text-primary'}`}>{notice}</p> : null}{error ? <div role="alert" className="mt-5 rounded-xl bg-danger/10 px-4 py-3 text-sm text-danger">{error}<button type="button" onClick={() => step === 0 ? void reload() : undefined} className="ml-2 font-bold underline">{step === 0 ? 'Tentar novamente' : ''}</button></div> : null}
     {openedExchange ? <section aria-label="Solicitação aberta pela notificação" className="mt-5 rounded-2xl border-2 border-primary bg-white p-5"><div className="flex items-start justify-between gap-3"><div><p className="text-sm font-bold">Solicitação de {openedExchange.solicitante.nome} · {statusLabel(openedExchange)}</p><p className="mt-1 text-xs text-text-muted">{openedExchange.profissionalSolicitado.nome}</p></div><button type="button" onClick={() => setOpenedExchange(null)} aria-label="Fechar solicitação aberta" className="rounded-lg px-2 py-1 text-sm font-semibold text-text-muted focus-visible:outline-2 focus-visible:outline-primary">Fechar</button></div><div className="mt-4 grid gap-3 sm:grid-cols-2"><Shift title={openedExchange.direcao === 'recebida' ? 'Você assume' : 'Seu plantão'} value={openedExchange.plantaoSolicitante} /><Shift title={openedExchange.direcao === 'recebida' ? `${openedExchange.solicitante.nome} assume` : 'Plantão desejado'} value={openedExchange.plantaoSolicitado} /></div>{openedExchange.decisaoCoordenacao?.justificativa ? <p className="mt-3 text-sm text-text-muted">Motivo da Coordenação: {openedExchange.decisaoCoordenacao.justificativa}</p> : null}</section> : null}
     {step > 0 ? <section aria-labelledby="new-exchange-title" className="mt-7 rounded-2xl border border-border bg-white p-5 shadow-(--shadow-soft) sm:p-7"><h2 id="new-exchange-title" className="text-xl font-bold text-text">Nova solicitação <span className="text-sm font-medium text-text-muted">· Etapa {step} de 3</span></h2><ol className="mt-4 flex flex-wrap items-center gap-2 text-sm font-bold"><li aria-current={step === 1 ? 'step' : undefined} className={step === 1 ? 'text-primary' : 'text-text-muted'}>1. Seu plantão</li><li aria-hidden="true" className="text-primary">→</li><li aria-current={step === 2 ? 'step' : undefined} className={step === 2 ? 'text-primary' : 'text-text-muted'}>2. Colega e plantão</li><li aria-hidden="true" className="text-primary">→</li><li aria-current={step === 3 ? 'step' : undefined} className={step === 3 ? 'text-primary' : 'text-text-muted'}>3. Revisão</li></ol>
-      {step === 1 ? <div className="mt-5 grid gap-3 sm:grid-cols-2">{myShifts.length ? myShifts.map((s) => <button key={s.vinculoId} type="button" onClick={() => void chooseShift(s)} className={`${accentCardClass('primary')} p-4 pl-5 text-left transition-colors hover:bg-secondary/40 hover:shadow-(--shadow-soft) focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary`}><ShiftLabel value={s} /></button>) : <p className="text-sm text-text-muted">Nenhum plantão futuro disponível na escala publicada.</p>}</div> : null}
-      {step === 2 ? <div className="mt-5">{candidateLoading ? <p role="status" className="text-sm text-text-muted">Buscando colegas e plantões…</p> : candidates.length ? <div className="grid gap-3 sm:grid-cols-2">{candidates.map((s) => <button key={s.vinculoId} type="button" aria-pressed={candidate?.vinculoId === s.vinculoId} onClick={() => { setCandidate(s); setStep(3) }} className={`${accentCardClass('primary')} p-4 pl-5 text-left transition-colors hover:bg-secondary/40 hover:shadow-(--shadow-soft) focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary`}><span className="mb-1 block font-bold">{s.profissional?.nome ?? 'Colega'}</span><ShiftLabel value={s} /></button>)}</div> : <p className="text-sm text-text-muted">Não há pares colega–plantão disponíveis para esta competência.</p>}</div> : null}
+      {step === 1 ? <div className="mt-5 grid gap-3 sm:grid-cols-2">{shiftsState === 'loading' ? <p role="status" className="text-sm text-text-muted">Buscando seus plantões…</p> : shiftsState === 'error' ? <div role="alert" className="text-sm text-danger">{shiftsError} <button type="button" onClick={() => void loadShifts()} className="font-bold underline">Tentar novamente</button></div> : myShifts.length ? myShifts.map((s) => <button key={s.vinculoId} type="button" onClick={() => void chooseShift(s)} className={`${accentCardClass('primary')} p-4 pl-5 text-left transition-colors hover:bg-secondary/40 hover:shadow-(--shadow-soft) focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary`}><ShiftLabel value={s} /></button>) : <p className="text-sm text-text-muted">Nenhum plantão futuro disponível na escala publicada.</p>}</div> : null}
+      {step === 2 ? <div className="mt-5">{candidateLoading ? <p role="status" className="text-sm text-text-muted">Buscando colegas e plantões…</p> : candidateLoadFailed ? <div role="alert" className="text-sm text-danger">{candidateError} <button type="button" onClick={() => { if (myShift) void chooseShift(myShift) }} className="font-bold underline">Tentar novamente</button></div> : candidates.length ? <div className="grid gap-3 sm:grid-cols-2">{candidates.map((s) => <button key={s.vinculoId} type="button" aria-pressed={candidate?.vinculoId === s.vinculoId} onClick={() => { setCandidate(s); setStep(3) }} className={`${accentCardClass('primary')} p-4 pl-5 text-left transition-colors hover:bg-secondary/40 hover:shadow-(--shadow-soft) focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary`}><span className="mb-1 block font-bold">{s.profissional?.nome ?? 'Colega'}</span><ShiftLabel value={s} /></button>)}</div> : <p className="text-sm text-text-muted">Nenhum colega do mesmo setor com plantão compatível.</p>}</div> : null}
       {step === 3 && myShift && candidate ? <div className="mt-5"><div className="grid gap-3 sm:grid-cols-2"><Shift title="Seu plantão" value={myShift} /><Shift title={`Plantão desejado · ${candidate.profissional?.nome ?? 'Colega'}`} value={candidate} /></div><p className="mt-4 text-sm text-text-muted">A aptidão será validada novamente pelo servidor antes do envio e do aceite. A escala oficial não muda com o aceite do colega.</p><div className="mt-5 flex justify-end gap-3"><button type="button" onClick={() => { setStep(2); setCandidate(null) }} className="min-h-11 rounded-lg border border-border px-4 text-sm font-semibold">Alterar plantão</button><button type="button" disabled={busy} onClick={() => void send()} className="min-h-11 rounded-lg bg-primary px-5 text-sm font-bold text-white disabled:opacity-60">{busy ? 'Enviando…' : 'Enviar solicitação'}</button></div></div> : null}</section> : <>
       <div role="tablist" aria-label="Minhas solicitações" className="mt-7 grid grid-cols-3 gap-1 border-b border-border sm:flex sm:gap-2">
         {tabs.map((item) => (
@@ -88,6 +133,7 @@ export function MyExchangesPage({ exchangeId }: { exchangeId?: string | null }) 
             role="tab"
             aria-selected={tab === item.id}
             onClick={() => {
+              if (tab !== item.id) { listRequest.current++; setLoading(true) }
               setTab(item.id)
               setExpandedExchanges(new Set<string>())
             }}

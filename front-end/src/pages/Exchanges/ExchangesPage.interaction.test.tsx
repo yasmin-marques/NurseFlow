@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import axe from 'axe-core'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -229,6 +229,45 @@ describe('ExchangesPage accessibility and interaction', () => {
     await user.click(screen.getByRole('button', { name: 'Tentar novamente' }))
     expect(await screen.findByText(/Ana Souza/)).not.toBeNull()
     expect(listarTrocas).toHaveBeenCalledTimes(2)
+  })
+
+  it('ignora respostas de uma aba anterior que chegam depois da aba atual', async () => {
+    let resolverPendentes!: (value: typeof page) => void
+    listarTrocas.mockReturnValueOnce(new Promise<typeof page>((resolve) => { resolverPendentes = resolve }))
+    const user = userEvent.setup()
+    render(<ExchangesPage />)
+    await waitFor(() => expect(listarTrocas).toHaveBeenCalledTimes(1))
+    await user.click(screen.getByRole('tab', { name: /^Aprovadas/ }))
+    expect(await screen.findByText('Solicitação aprovada')).not.toBeNull()
+    await act(async () => resolverPendentes({ ...page, itens: [{ ...request, solicitante: { nome: 'Resposta obsoleta' } }] }))
+    expect(screen.getByText('Solicitação aprovada')).not.toBeNull()
+    expect(screen.queryByText(/Resposta obsoleta/)).toBeNull()
+  })
+
+  it('não abre uma decisão após trocar de aba durante o carregamento', async () => {
+    let resolverDetalhe!: (value: typeof request) => void
+    obterTroca.mockReturnValueOnce(new Promise<typeof request>((resolve) => { resolverDetalhe = resolve }))
+    const user = userEvent.setup()
+    render(<ExchangesPage />)
+    await user.click(await screen.findByRole('button', { name: 'Aprovar' }))
+    await user.click(screen.getByRole('tab', { name: /^Aprovadas/ }))
+    await act(async () => resolverDetalhe(request))
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it('reutiliza a mesma operação ao tentar novamente após perda da resposta', async () => {
+    let sequencia = 0
+    vi.stubGlobal('crypto', { randomUUID: () => `operation-${++sequencia}` })
+    aprovarTroca.mockRejectedValueOnce(new Error('Falha de rede'))
+    const user = userEvent.setup()
+    render(<ExchangesPage />)
+    await user.click(await screen.findByRole('button', { name: 'Aprovar' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Tem certeza que deseja aprovar?' })
+    await user.click(within(dialog).getByRole('button', { name: '✓ Sim' }))
+    await screen.findByRole('alert')
+    await user.click(within(dialog).getByRole('button', { name: '✓ Sim' }))
+    await waitFor(() => expect(aprovarTroca).toHaveBeenCalledTimes(2))
+    expect(aprovarTroca.mock.calls[0][1].operacaoId).toBe(aprovarTroca.mock.calls[1][1].operacaoId)
   })
 
   it('only confirms approval after the API responds and refreshes the persisted list', async () => {

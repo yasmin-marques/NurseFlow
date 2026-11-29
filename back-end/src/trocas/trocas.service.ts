@@ -4,7 +4,8 @@ import { type ClientSession, type Connection, Model, Types } from 'mongoose';
 import { Configuracao } from '../configuracoes/configuracao.schema';
 import { utcDate } from '../common/utils/date';
 import { executarTransacao } from '../common/utils/mongo-transaction';
-import { validarAlocacoesPlantao, calcularPendenciasCobertura, type AlocacaoPlantaoValidacao } from '../escalas/regras-plantao';
+import { protegerAgendas, protegerConfiguracao } from '../common/utils/conflito-agenda';
+import { validarAlocacoesPlantao, calcularPendenciasCobertura, mapearSetoresCobertura, parDiurnoNoturnoPermitido, type AlocacaoPlantaoValidacao, type PendenciaCobertura } from '../escalas/regras-plantao';
 import { calcularBloqueiosDoProfissional, diasDoMes } from '../escalas/montar-problema';
 import { AuditoriaTroca, AuditoriaEscala, Escala, NotificacaoTroca, Plantao, PlantaoProfissional, SolicitacaoTroca, StatusEscala, StatusTroca, TipoPlantao, VersaoEscala } from '../escalas/schemas';
 import { Formacao, StatusProfissional } from '../profissionais/profissionais.enums';
@@ -14,11 +15,14 @@ import { Administrador } from '../usuarios/schemas/administrador.schema';
 import type { UsuarioAutenticado } from '../common/auth/usuario-autenticado';
 import type { AprovarTrocaDto, RecusarTrocaDto } from './dto/decidir-troca.dto';
 import { Setor } from '../setores/schemas/setor.schema';
+import { Subsetor } from '../setores/schemas/subsetor.schema';
 import { Usuario } from '../usuarios/schemas/usuario.schema';
 import { GoogleAgendaSincronizacaoService } from '../google-agenda/google-agenda-sincronizacao.service';
 import { ListarHistoricoTrocasDto } from './dto/listar-historico-trocas.dto';
 import { FiltroTroca, ListarTrocasDto } from './dto/listar-trocas.dto';
 import { chaveCompatibilidade, impedimentoCompatibilidade } from './compatibilidade-troca';
+import { calcularIntervaloJornada, ExtraProgramado, ExtraProgramadoSituacao } from '../extras/extras.schema';
+import { candidatoNaJanela, plantaoFuturo } from './janela-troca';
 
 type TrocaRead = SolicitacaoTroca & { _id: Types.ObjectId };
 export type AlocacaoMemoria = {
@@ -44,6 +48,8 @@ export type ContextoValidacaoCandidatos = {
   plantoesPorProfissional: Map<string, AlocacaoMemoria[]>;
   plantoesPorDataTurno: Map<string, AlocacaoMemoria[]>;
   vinculosPorId: Map<string, PlantaoProfissional & { _id: Types.ObjectId }>;
+  vinculosComExtraProgramado: Set<string>;
+  extrasPorProfissional: Map<string, ExtraProgramado[]>;
   plantaoPorId: Map<string, Plantao & { _id: Types.ObjectId }>;
   cargaMensalPorProfissional: Map<string, { horas: number; regulares24h: number; regulares12h: number; extras: number; total: number }>;
   coberturaPorSetorDataTurnoFuncao: Map<string, number>;
@@ -74,6 +80,8 @@ export class TrocasService {
     @InjectModel(Administrador.name) private readonly administradores: Model<Administrador>,
     @InjectModel(Configuracao.name) private readonly configuracoes: Model<Configuracao>,
     private readonly googleAgenda: GoogleAgendaSincronizacaoService,
+    @InjectModel(ExtraProgramado.name) private readonly extrasProgramados: Model<ExtraProgramado>,
+    @InjectModel(Subsetor.name) private readonly subsetores: Model<Subsetor>,
   ) {}
 
   async contarTrocasRecebidas(profissionalId: string) {
@@ -207,6 +215,7 @@ export class TrocasService {
       const troca = await this.trocas.findById(id).session(session).lean().exec();
       if (!troca) throw new NotFoundException('Solicitação de troca não encontrada.');
       if (troca.status !== StatusTroca.AGUARDANDO_COORDENACAO) throw new ConflictException('A solicitação já recebeu uma decisão ou aguarda o aceite do profissional.');
+      await protegerAgendas(this.connection, session, [troca.solicitanteProfissionalId, troca.profissionalSolicitadoId]);
       const validacao = await this.validarNoBanco(troca._id, session);
       if (validacao.revisaoEsperada !== dto.revisaoEsperada) throw new ConflictException('A escala foi atualizada desde a consulta. Recarregue os dados e valide novamente.');
       const limiteBloqueia = validacao.avisos.some((item) => item.codigo === 'LIMITE_ATINGIDO');
@@ -216,6 +225,7 @@ export class TrocasService {
       if (!limiteBloqueia && dto.excecaoLimite) throw new UnprocessableEntityException('Não é necessária uma exceção de limite para esta troca.');
       const bloqueios = validacao.impedimentos;
       if (bloqueios.length) throw new UnprocessableEntityException({ message: 'A troca não pode ser aprovada.', impedimentos: bloqueios });
+      await protegerConfiguracao(this.connection, session, troca.ano, troca.mes);
       const vinculoA = await this.vinculos.findById(troca.vinculoSolicitanteId).session(session).lean().exec();
       const vinculoB = await this.vinculos.findById(troca.vinculoSolicitadoId).session(session).lean().exec();
       if (!vinculoA || !vinculoB) throw new ConflictException('Um dos plantões mudou na escala. Solicite uma nova troca.');
@@ -340,11 +350,15 @@ export class TrocasService {
 
     const plantoes = await this.plantoes.find({ escalaId: escala._id }).lean().exec();
     const vinculos = await this.vinculos.find({ plantaoId: { $in: plantoes.map((item) => item._id) } }).lean().exec();
+    const extrasVinculados = vinculos.length
+      ? await this.extrasProgramados.find({ plantaoProfissionalId: { $in: vinculos.map((item) => item._id) } }).select('plantaoProfissionalId').lean().exec()
+      : [];
+    const vinculosComExtraProgramado = new Set(extrasVinculados.map((item) => String(item.plantaoProfissionalId)));
     const profissionalIds = [...new Set(vinculos.map((item) => String(item.profissionalId)))].map((id) => new Types.ObjectId(id));
     const setorIds = [...new Set(plantoes.map((item) => String(item.setorId)))].map((id) => new Types.ObjectId(id));
     const chaveConfiguracao = `${String(escala.ano).padStart(4, '0')}-${String(escala.mes).padStart(2, '0')}`;
 
-    const [profissionais, setores, restricoes, configuracaoDoc, adjacentes] = await Promise.all([
+    const [profissionais, setores, restricoes, configuracaoDoc, adjacentes, extrasAtivos] = await Promise.all([
       this.profissionais.find({ _id: { $in: profissionalIds } }).lean().exec(),
       this.setores.find({ _id: { $in: setorIds } }).lean().exec(),
       this.restricoes.find({ profissionalId: { $in: profissionalIds }, inicio: { $lte: utcDate(escala.ano, escala.mes - 1, diasDoMes(escala.ano, escala.mes), 23, 59, 59, 999) }, fim: { $gte: utcDate(escala.ano, escala.mes - 1, 1) } }).lean().exec(),
@@ -355,7 +369,15 @@ export class TrocasService {
           { ano: escala.mes === 12 ? escala.ano + 1 : escala.ano, mes: escala.mes === 12 ? 1 : escala.mes + 1 },
         ],
       }).lean().exec(),
+      this.extrasProgramados.find({ substitutoId: { $in: profissionalIds }, situacao: ExtraProgramadoSituacao.PROGRAMADO }).lean().exec(),
     ]);
+    const extrasPorProfissional = new Map<string, ExtraProgramado[]>();
+    for (const extra of extrasAtivos) {
+      const id = String(extra.substitutoId);
+      const lista = extrasPorProfissional.get(id) ?? [];
+      lista.push(extra);
+      extrasPorProfissional.set(id, lista);
+    }
 
     const adjacentesIds = adjacentes.map((item) => item._id);
     const plantoesAdjacentes = adjacentesIds.length ? await this.plantoes.find({ escalaId: { $in: adjacentesIds } }).lean().exec() : [];
@@ -465,7 +487,7 @@ export class TrocasService {
 
     return {
       escala: escala as Escala & { _id: Types.ObjectId }, configuracao, profissionaisPorId, profissionaisPorCategoria, profissionaisPorCategoriaSetorSubsetor,
-      setoresPorId, restricoesPorProfissional, plantoesPorProfissional,
+      setoresPorId, restricoesPorProfissional, plantoesPorProfissional, vinculosComExtraProgramado, extrasPorProfissional,
       plantoesPorDataTurno, vinculosPorId, plantaoPorId,
       cargaMensalPorProfissional, coberturaPorSetorDataTurnoFuncao,
       nomePorProfissionalId,
@@ -492,6 +514,10 @@ export class TrocasService {
       const plantaoB = vinculoB ? contexto.plantaoPorId.get(String(vinculoB.plantaoId)) : undefined;
       if (!vinculoA || !vinculoB || !plantaoA || !plantaoB) {
         return { impedimentos: [{ codigo: 'VINCULOS_INVALIDOS', mensagem: 'Um dos plantões mudou na escala. Recuse esta solicitação e peça outra.' }] };
+      }
+      this.verificarJanelaTroca(plantaoA, plantaoB, impedimentos);
+      if (this.possuiExtraProgramado([vinculoA, vinculoB], contexto.vinculosComExtraProgramado)) {
+        impedimentos.push({ codigo: 'EXTRA_PROGRAMADO', mensagem: 'Plantões vinculados a extras programados não podem ser transferidos por troca.' });
       }
       if (String(plantaoA.escalaId) !== String(plantaoB.escalaId) ||
         contexto.escala._id && String(plantaoA.escalaId) !== String(contexto.escala._id)) {
@@ -528,6 +554,9 @@ export class TrocasService {
           .some((alocacao) => new Date(alocacao.plantao.data).toISOString().slice(0, 10) === dataDestino);
         if (jaEscaladoNoDia) {
           impedimentos.push({ codigo: 'REGRA_ESCALA', mensagem: `${this.primeiroNomeProfissional(contexto, String(item.profissional._id))} já está escalado em ${this.formatarData(item.destinoPlantao.data)}. Escolha outra data.` });
+        }
+        if (this.conflitaComExtra(item.destinoPlantao, contexto.extrasPorProfissional.get(String(item.profissional._id)) ?? [])) {
+          impedimentos.push({ codigo: 'EXTRA_CONFLITANTE', mensagem: 'A programação de extra do profissional conflita com o plantão de destino.' });
         }
 
         const dataAfetada = new Date(item.destinoPlantao.data);
@@ -721,14 +750,46 @@ export class TrocasService {
       const seguinte = agenda[indice + 1];
       const inicioAnterior = new Date(anterior.data); const [ha, ma] = anterior.horarioInicio.split(':').map(Number); inicioAnterior.setUTCHours(ha, ma, 0, 0);
       const inicioSeguinte = new Date(seguinte.data); const [hs, ms] = seguinte.horarioInicio.split(':').map(Number); inicioSeguinte.setUTCHours(hs, ms, 0, 0);
-      const permiteDiurnoNoturno =
-        anterior.duracaoHoras === 12 && seguinte.duracaoHoras === 12 &&
-        anterior.horarioInicio === '07:00' && seguinte.horarioInicio === '19:00';
-      if (permiteDiurnoNoturno) continue;
+      if (parDiurnoNoturnoPermitido(anterior, seguinte)) continue;
       const descanso = anterior.duracaoHoras >= 24 ? 72 : 36;
       if (inicioSeguinte.getTime() < inicioAnterior.getTime() + anterior.duracaoHoras * 3600000 + descanso * 3600000) return true;
     }
+
     return false;
+  }
+
+  private verificarJanelaTroca(plantaoA: Plantao, plantaoB: Plantao, impedimentos: { codigo: string; mensagem: string }[], abertura = true) {
+    const agora = new Date();
+    if (!plantaoFuturo(plantaoA, agora) || !plantaoFuturo(plantaoB, agora)) {
+      impedimentos.push({ codigo: 'PLANTAO_INICIADO', mensagem: 'Os dois plantões precisam estar no futuro.' });
+    } else if (abertura && !candidatoNaJanela(plantaoB, agora)) {
+      impedimentos.push({ codigo: 'FORA_DA_JANELA', mensagem: 'O plantão do colega está fora da janela de troca.' });
+    }
+  }
+
+  private possuiExtraProgramado(vinculos: (PlantaoProfissional & { _id: Types.ObjectId })[], vinculados: ReadonlySet<string>): boolean {
+    return vinculos.some((vinculo) => Boolean(vinculo.extraProgramadoId) || vinculados.has(String(vinculo._id)));
+  }
+
+  private conflitaComExtra(plantao: Plantao, extras: ExtraProgramado[]): boolean {
+    const data = new Date(plantao.data).toISOString().slice(0, 10);
+    const inicio = new Date(plantao.data);
+    const [hora, minuto] = plantao.horarioInicio.split(':').map(Number);
+    inicio.setUTCHours(hora, minuto, 0, 0);
+    const inicioMs = inicio.getTime();
+    const fimMs = inicioMs + plantao.duracaoHoras * 3600000;
+    return extras.some((extra) => {
+      const intervalo = calcularIntervaloJornada(extra.data, extra.opcao);
+      if (extra.data === data) return true;
+      const extraInicio = intervalo.inicio.getTime();
+      const extraFim = intervalo.fim.getTime();
+      if (extraInicio < inicioMs) {
+        const descanso = extra.opcao === '24h' ? 72 : 36;
+        return inicioMs < extraFim + descanso * 3600000;
+      }
+      const descanso = plantao.duracaoHoras >= 24 ? 72 : 36;
+      return extraInicio < fimMs + descanso * 3600000;
+    });
   }
 
   async validarPar(
@@ -746,7 +807,7 @@ export class TrocasService {
     const temporaria = { _id: new Types.ObjectId(), status: StatusTroca.AGUARDANDO_RESPOSTA, mes, ano,
       solicitanteProfissionalId: a.profissionalId, profissionalSolicitadoId: b.profissionalId,
       vinculoSolicitanteId: a._id, vinculoSolicitadoId: b._id, criadaEm: new Date(), aceite: null } as TrocaRead;
-    return this.validarNoBanco(temporaria._id, undefined, false, temporaria, false, cache);
+    return this.validarNoBanco(temporaria._id, undefined, false, temporaria, false, cache, true);
   }
 
   async validarNoBanco(
@@ -756,6 +817,7 @@ export class TrocasService {
     registroTemporario?: TrocaRead,
     exigirEscalaSemRevisao = true,
     cache?: Map<string, Promise<unknown>>,
+    abertura = false,
   ) {
     const query = this.trocas.findById(id);
     if (session) query.session(session);
@@ -801,6 +863,13 @@ export class TrocasService {
       });
       return { apta: false, impedimentos, avisos, revisaoEsperada: 0, versaoPublicada: 0, contagemTrocas: [], limiteTrocas: null, cobertura: null };
     }
+    const queryExtras = this.extrasProgramados.find({ plantaoProfissionalId: { $in: [vinculoA._id, vinculoB._id] } }).select('plantaoProfissionalId');
+    if (session) queryExtras.session(session);
+    const extrasVinculados = await queryExtras.lean().exec();
+    const vinculosComExtraProgramado = new Set(extrasVinculados.map((item) => String(item.plantaoProfissionalId)));
+    if (this.possuiExtraProgramado([vinculoA, vinculoB], vinculosComExtraProgramado)) {
+      impedimentos.push({ codigo: 'EXTRA_PROGRAMADO', mensagem: 'Plantões vinculados a extras programados não podem ser transferidos por troca.' });
+    }
     const idsPlantoes = [String(vinculoA.plantaoId), String(vinculoB.plantaoId)];
     const plantoes = cache && !session
       ? (await Promise.all(idsPlantoes.map((plantaoId) => this.comCache(cache, `plantao:${plantaoId}`, () => this.plantoes.findById(plantaoId).lean().exec())))).filter((plantao): plantao is NonNullable<typeof plantao> => plantao !== null)
@@ -811,6 +880,7 @@ export class TrocasService {
       impedimentos.push({ codigo: 'PLANTAO_AUSENTE', mensagem: 'Um dos plantões saiu da escala. Recuse esta solicitação e peça outra.' });
       return { apta: false, impedimentos, avisos, revisaoEsperada: 0, versaoPublicada: 0, contagemTrocas: [], limiteTrocas: null, cobertura: null };
     }
+    this.verificarJanelaTroca(plantaoA, plantaoB, impedimentos, abertura);
     const idsEscalas = [String(plantaoA.escalaId), String(plantaoB.escalaId)];
     const escalas = cache && !session
       ? (await Promise.all(idsEscalas.map((escalaId) => this.comCache(cache, `escala:${escalaId}`, () => this.escalas.findById(escalaId).lean().exec())))).filter((escala): escala is NonNullable<typeof escala> => escala !== null)
@@ -872,6 +942,12 @@ export class TrocasService {
       const query = this.setores.find({ _id: { $in: setorIds } }); if (session) query.session(session);
       return query.lean().exec();
     });
+    const subsetores = await this.comCache(cache, `subsetores:${String(escala._id)}`, () => {
+      const query = this.subsetores.find({ setorId: { $in: setores.map((setor) => setor._id) }, ativo: true });
+      if (session) query.session(session);
+      return query.lean().exec();
+    });
+    const setoresCobertura = mapearSetoresCobertura(setores, subsetores);
     const restricoes = await this.comCache(cache, `restricoes:${String(escala._id)}`, () => {
       const query = this.restricoes.find({ profissionalId: { $in: profissionaisIds }, inicio: { $lte: utcDate(escala.ano, escala.mes - 1, diasDoMes(escala.ano, escala.mes), 23, 59, 59, 999) }, fim: { $gte: utcDate(escala.ano, escala.mes - 1, 1) } }); if (session) query.session(session);
       return query.lean().exec();
@@ -894,7 +970,8 @@ export class TrocasService {
     else if (typeof configuracao.limiteTrocas !== 'number') impedimentos.push({ codigo: 'LIMITE_NAO_CONFIGURADO', mensagem: 'O limite deste mês não está configurado. Aguarde e valide novamente.' });
     const profEntrada = (idProfissional: string) => {
       const p = profPorId.get(idProfissional)!;
-      return { id: idProfissional, nome: nomePorUsuario.get(String(p.usuarioId)) ?? 'Profissional', formacao: p.formacao, tipoVinculo: p.tipoVinculo, status: p.status };
+      return { id: idProfissional, nome: nomePorUsuario.get(String(p.usuarioId)) ?? 'Profissional', formacao: p.formacao, tipoVinculo: p.tipoVinculo, status: p.status,
+        ...(p.subsetorId ? { subsetorId: String(p.subsetorId) } : {}) };
     };
     const idsAfetados = [String(troca.solicitanteProfissionalId), String(troca.profissionalSolicitadoId)];
     const idsVinculosTroca = new Set([String(vinculoA._id), String(vinculoB._id)]);
@@ -913,6 +990,14 @@ export class TrocasService {
       converterAlocacao(vinculoA, String(vinculoB.profissionalId), plantaoA),
       converterAlocacao(vinculoB, String(vinculoA.profissionalId), plantaoB),
     ].filter((item): item is NonNullable<typeof item> => item !== undefined);
+    const queryReservas = this.extrasProgramados.find({ substitutoId: { $in: idsAfetados.map((value) => new Types.ObjectId(value)) }, situacao: ExtraProgramadoSituacao.PROGRAMADO });
+    if (session) queryReservas.session(session);
+    const reservas = await queryReservas.lean().exec();
+    for (const [profissionalId, plantao] of [[String(vinculoA.profissionalId), plantaoB], [String(vinculoB.profissionalId), plantaoA]] as const) {
+      if (this.conflitaComExtra(plantao, reservas.filter((item) => String(item.substitutoId) === profissionalId))) {
+        impedimentos.push({ codigo: 'EXTRA_CONFLITANTE', mensagem: 'A programação de extra do profissional conflita com o plantão de destino.' });
+      }
+    }
     const periodosAdjacentes = [
       { ano: escala.mes === 1 ? escala.ano - 1 : escala.ano, mes: escala.mes === 1 ? 12 : escala.mes - 1 },
       { ano: escala.mes === 12 ? escala.ano + 1 : escala.ano, mes: escala.mes === 12 ? 1 : escala.mes + 1 },
@@ -932,9 +1017,17 @@ export class TrocasService {
       const vAdjacentes = await qVinculosAdjacentes.lean().exec();
       anteriores = vAdjacentes.flatMap((v) => { const p = pAdjacentes.find((x) => String(x._id) === String(v.plantaoId)); return p ? [{ profissionalId: String(v.profissionalId), data: p.data, horarioInicio: p.horarioInicio, duracaoHoras: p.duracaoHoras }] : []; });
     }
+    for (const candidata of candidatas) {
+      const data = candidata.data.toISOString().slice(0, 10);
+      const ocupado = existentes.some((item) => item.profissional.id === candidata.profissional.id && item.data.toISOString().slice(0, 10) === data)
+        || anteriores.some((item) => item.profissionalId === candidata.profissional.id && new Date(item.data).toISOString().slice(0, 10) === data);
+      if (ocupado) {
+        impedimentos.push({ codigo: 'REGRA_ESCALA', mensagem: `${candidata.profissional.nome.split(' ')[0]} já está escalado em ${this.formatarData(candidata.data)}. Escolha outra data.` });
+      }
+    }
     const erros = configuracao ? validarAlocacoesPlantao({
       ano: escala.ano, mes: escala.mes, configuracao,
-      restricoes: restricoes.map((r) => ({ profissionalId: String(r.profissionalId), tipo: r.tipo, inicio: r.inicio, fim: r.fim, diaSemana: r.diaSemana })),
+      restricoes: restricoes.map((r) => ({ profissionalId: String(r.profissionalId), tipo: r.tipo, inicio: r.inicio, fim: r.fim, diaSemana: r.diaSemana, diasSemana: r.diasSemana, turno: r.turno })),
       anteriores: anteriores as never,
       existentes: existentes.map(({ setorId: _setor, ...item }) => item as AlocacaoPlantaoValidacao),
       candidatas: candidatas.map(({ setorId: _setor, ...item }) => item as AlocacaoPlantaoValidacao),
@@ -945,29 +1038,31 @@ export class TrocasService {
       mensagem: this.mensagemRegraEscala(mensagem),
     }));
     const coberturaAntes = await this.comCache(cache, `cobertura:${String(escala._id)}`, async () => calcularPendenciasCobertura({ ano: escala.ano, mes: escala.mes,
-      setores: setores.map((s) => ({ id: String(s._id), nome: s.nome, plantao24h: s.plantao24h })),
+      setores: setoresCobertura,
       alocacoes: vinculosMes.flatMap((v) => { const p = plantoesMes.find((x) => String(x._id) === String(v.plantaoId)); const prof = profPorId.get(String(v.profissionalId)); if (!p || !prof) return []; return [{ profissional: profEntrada(String(v.profissionalId)), funcao: v.funcao as Formacao, data: p.data, horarioInicio: p.horarioInicio, duracaoHoras: p.duracaoHoras, tipo: p.tipo, setorId: String(p.setorId) }]; }) }));
     const coberturaDepois = await this.comCache(cache, `cobertura-depois:${String(escala._id)}:${idsAfetados.join(',')}`, async () =>
       calcularPendenciasCobertura({ ano: escala.ano, mes: escala.mes,
-        setores: setores.map((s) => ({ id: String(s._id), nome: s.nome, plantao24h: s.plantao24h })),
+        setores: setoresCobertura,
         alocacoes: [...existentes, ...candidatas] }));
     if (coberturaDepois.length) {
       const datasAfetadas = new Set([new Date(plantaoA.data).toISOString().slice(0, 10), new Date(plantaoB.data).toISOString().slice(0, 10)]);
       const setorIdsAfetados = new Set([String(plantaoA.setorId), String(plantaoB.setorId)]);
+      const chaveCobertura = (pendencia: PendenciaCobertura) =>
+        `${pendencia.setorId}|${pendencia.subsetorId ?? ''}|${pendencia.data}|${pendencia.turno}|${pendencia.funcao}`;
       const faltantesAntes = new Map(coberturaAntes.map((pendencia) => [
-        `${pendencia.setorId}|${pendencia.data}|${pendencia.turno}|${pendencia.funcao}`,
+        chaveCobertura(pendencia),
         pendencia.faltam,
       ]));
       const agravouCobertura = coberturaDepois.some((pendencia) => {
         if (!datasAfetadas.has(pendencia.data) || !setorIdsAfetados.has(pendencia.setorId)) return false;
-        const chave = `${pendencia.setorId}|${pendencia.data}|${pendencia.turno}|${pendencia.funcao}`;
+        const chave = chaveCobertura(pendencia);
         return pendencia.faltam > (faltantesAntes.get(chave) ?? 0);
       });
       for (const falta of coberturaDepois) {
-        const chave = `${falta.setorId}|${falta.data}|${falta.turno}|${falta.funcao}`;
+        const chave = chaveCobertura(falta);
         const antes = faltantesAntes.get(chave) ?? 0;
         if (falta.faltam > antes) {
-          impedimentos.push({ codigo: 'COBERTURA_AGRAVADA', mensagem: `${falta.setor}, ${falta.data} (${falta.turno}/${falta.funcao}): a falta aumentaria de ${antes} para ${falta.faltam}.` });
+          impedimentos.push({ codigo: 'COBERTURA_AGRAVADA', mensagem: `${falta.setor}${falta.subsetor ? ` / ${falta.subsetor}` : ''}, ${falta.data} (${falta.turno}/${falta.funcao}): a falta aumentaria de ${antes} para ${falta.faltam}.` });
         }
       }
     }

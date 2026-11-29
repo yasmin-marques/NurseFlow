@@ -2,10 +2,15 @@ import {
   BadRequestException,
   ConflictException,
   Injectable,
+  Logger,
   NotFoundException,
+  ServiceUnavailableException,
 } from "@nestjs/common";
 import { InjectModel } from "@nestjs/mongoose";
-import { Model, Types } from "mongoose";
+import { Model, Types, type ClientSession } from "mongoose";
+import { executarTransacao } from "../common/utils/mongo-transaction";
+import { protegerAgendas } from "../common/utils/conflito-agenda";
+import { calcularBloqueiosDoProfissional, type RestricaoEntrada } from "../escalas/montar-problema";
 import { Profissional } from "../profissionais/schemas/profissional.schema";
 import { AtualizarRestricaoDto, CriarRestricaoDto } from "./restricoes.dto";
 import { Restricao, TipoRestricao } from "./restricao.schema";
@@ -16,17 +21,75 @@ type RestricaoPayload = Partial<CriarRestricaoDto> & { tipo?: TipoRestricao };
 
 @Injectable()
 export class RestricoesService {
+  private readonly logger = new Logger(RestricoesService.name);
+  private avisouStandalone = false;
   constructor(
     @InjectModel(Restricao.name) private readonly model: Model<Restricao>,
     @InjectModel(Profissional.name)
     private readonly profissionais: Model<Profissional>,
   ) {}
 
+  private async executarMutacao<T>(operacao: (session?: ClientSession) => Promise<T>): Promise<T> {
+    const db = this.model.db.db;
+    if (!db) throw new ServiceUnavailableException("Conexão com o banco indisponível.");
+    const topologia = await db.admin().command({ hello: 1 });
+    if (topologia.setName || topologia.msg === "isdbgrid" || topologia.serviceId) {
+      return executarTransacao(this.model.db, operacao);
+    }
+    if (!this.avisouStandalone) {
+      this.logger.warn("MongoDB standalone: restrições operam sem transações; decisões de troca exigem replica set.");
+      this.avisouStandalone = true;
+    }
+    return operacao();
+  }
+
   private async profissional(id: string) {
     if (!Types.ObjectId.isValid(id))
       throw new BadRequestException("ID de profissional inválido");
     if (!(await this.profissionais.exists({ _id: id })))
       throw new NotFoundException("Profissional não encontrado");
+  }
+
+  private async vinculosAtuais(id: string): Promise<Set<string>> {
+    const vinculos = await this.model.db.collection("profissionaisRelacionados")
+      .find({ profissionalId: new Types.ObjectId(id) }, { projection: { _id: 1 } }).toArray();
+    return new Set(vinculos.map((vinculo) => String(vinculo._id)));
+  }
+
+  private async verificarVinculosConcorrentes(
+    id: string,
+    anteriores: Set<string>,
+    proposta: RestricaoEntrada | undefined,
+    session?: ClientSession,
+    ignorarId?: string,
+  ): Promise<void> {
+    if (!session) return;
+    const vinculos = await this.model.db.collection("profissionaisRelacionados")
+      .find({ profissionalId: new Types.ObjectId(id) }, { session, projection: { _id: 1, plantaoId: 1 } }).toArray();
+    const novos = vinculos.filter((vinculo) => !anteriores.has(String(vinculo._id)));
+    if (!novos.length) return;
+    const plantoes = await this.model.db.collection("plantoes").find(
+      { _id: { $in: novos.map((vinculo) => vinculo.plantaoId) } },
+      { session },
+    ).toArray();
+    const existentes = await this.model.find({
+      profissionalId: id,
+      ...(ignorarId ? { _id: { $ne: new Types.ObjectId(ignorarId) } } : {}),
+    }).session(session).lean().exec();
+    const restricoes: RestricaoEntrada[] = [
+      ...existentes.map((item) => ({ ...item, profissionalId: String(item.profissionalId) })),
+      ...(proposta ? [proposta] : []),
+    ];
+    for (const plantao of plantoes) {
+      if (!(plantao.data instanceof Date)) throw new ConflictException("Um plantão da agenda mudou. Atualize e tente novamente.");
+      const data = plantao.data;
+      const bloqueios = calcularBloqueiosDoProfissional(restricoes, data.getUTCFullYear(), data.getUTCMonth() + 1);
+      const dia = data.getUTCDate();
+      const turnos = plantao.duracaoHoras >= 24 ? ["diurno", "noturno"] : [plantao.horarioInicio === "07:00" ? "diurno" : "noturno"];
+      if (bloqueios.diasBloqueados.includes(dia) || bloqueios.turnosBloqueados.some((item) => item.dia === dia && turnos.includes(item.turno))) {
+        throw new ConflictException("A agenda mudou durante a operação e o profissional ficaria indisponível em um novo plantão. Atualize e tente novamente.");
+      }
+    }
   }
 
   private persistivel<T extends Record<string, unknown>>(obj: T): Partial<T> {
@@ -186,6 +249,7 @@ export class RestricoesService {
     fim,
     diasSemana,
     ignorarId,
+    session,
   }: {
     profissionalId: string;
     tipo: TipoRestricao;
@@ -193,6 +257,7 @@ export class RestricoesService {
     fim: Date;
     diasSemana: number[];
     ignorarId?: string;
+    session?: ClientSession;
   }) {
     const filtro: Record<string, unknown> = {
       profissionalId: new Types.ObjectId(profissionalId),
@@ -204,7 +269,7 @@ export class RestricoesService {
       filtro._id = { $ne: new Types.ObjectId(ignorarId) };
     }
 
-    const regras = await this.model.find(filtro).lean().exec();
+    const regras = await this.model.find(filtro).session(session ?? null).lean().exec();
     if (!regras.length) return false;
 
     if (!diasSemana.length) {
@@ -323,6 +388,7 @@ export class RestricoesService {
 
   async criar(id: string, dto: CriarRestricaoDto) {
     await this.profissional(id);
+    const vinculosAnteriores = await this.vinculosAtuais(id);
     const { inicio, fim } = this.datas(dto);
     const { motivo, observacao, instituicao, tipoVinculo } =
       this.normalizar(dto);
@@ -330,37 +396,45 @@ export class RestricoesService {
       dto as unknown as Record<string, unknown>,
     );
 
-    if (
-      await this.existeConflito({
-        profissionalId: id,
-        tipo: dto.tipo,
-        inicio,
-        fim,
-        diasSemana,
-      })
-    ) {
-      throw new ConflictException(
-        "Já existe restrição desse tipo no período informado",
+    return this.executarMutacao(async (session) => {
+      if (session) await protegerAgendas(this.model.db, session, [new Types.ObjectId(id)]);
+      if (
+        await this.existeConflito({
+          profissionalId: id,
+          tipo: dto.tipo,
+          inicio,
+          fim,
+          diasSemana,
+          session,
+        })
+      ) {
+        throw new ConflictException(
+          "Já existe restrição desse tipo no período informado",
+        );
+      }
+
+      await this.verificarVinculosConcorrentes(id, vinculosAnteriores, {
+        profissionalId: id, tipo: dto.tipo, inicio, fim, diasSemana, turno: dto.turno,
+      }, session);
+      const [persistido] = await this.model.create(
+        [this.persistivel({
+          ...dto,
+          profissionalId: new Types.ObjectId(id),
+          inicio,
+          fim,
+          diasSemana: diasSemana.length ? diasSemana : null,
+          diaSemana: diasSemana.length === 1 ? diasSemana[0] : null,
+          turno: dto.turno ?? undefined,
+          motivo: motivo ?? undefined,
+          observacao: observacao ?? undefined,
+          instituicao: instituicao ?? undefined,
+          tipoVinculo: tipoVinculo ?? undefined,
+        })],
+        { session },
       );
-    }
 
-    const persistido = await this.model.create(
-      this.persistivel({
-        ...dto,
-        profissionalId: new Types.ObjectId(id),
-        inicio,
-        fim,
-        diasSemana: diasSemana.length ? diasSemana : null,
-        diaSemana: diasSemana.length === 1 ? diasSemana[0] : null,
-        turno: dto.turno ?? undefined,
-        motivo: motivo ?? undefined,
-        observacao: observacao ?? undefined,
-        instituicao: instituicao ?? undefined,
-        tipoVinculo: tipoVinculo ?? undefined,
-      }),
-    );
-
-    return this.serializar(persistido.toObject());
+      return this.serializar(persistido.toObject());
+    });
   }
 
   async atualizar(id: string, restricaoId: string, dto: AtualizarRestricaoDto) {
@@ -368,70 +442,74 @@ export class RestricoesService {
     if (!Types.ObjectId.isValid(restricaoId))
       throw new BadRequestException("ID de restrição inválido");
 
-    const existente = await this.model
-      .findOne({ _id: restricaoId, profissionalId: id })
-      .exec();
-    if (!existente)
-      throw new NotFoundException(
-        "Restrição não encontrada para o profissional",
-      );
+    const vinculosAnteriores = await this.vinculosAtuais(id);
+    return this.executarMutacao(async (session) => {
+      if (session) await protegerAgendas(this.model.db, session, [new Types.ObjectId(id)]);
+      const existente = await this.model
+        .findOne({ _id: restricaoId, profissionalId: id })
+        .session(session ?? null)
+        .exec();
+      if (!existente)
+        throw new NotFoundException(
+          "Restrição não encontrada para o profissional",
+        );
 
-    const tipo = this.temCampo(dto as Record<string, unknown>, "tipo")
-      ? (dto.tipo ?? existente.tipo)
-      : existente.tipo;
-    const inicioIso = this.temCampo(dto as Record<string, unknown>, "inicio")
-      ? (dto.inicio ?? existente.inicio.toISOString())
-      : existente.inicio.toISOString();
-    const fimIso = this.temCampo(dto as Record<string, unknown>, "fim")
-      ? (dto.fim ?? existente.fim.toISOString())
-      : existente.fim.toISOString();
-    const { diasSemana, diaSemana: diaSemanaNormalizado } =
-      this.resolverRecorrencia(
-        dto as unknown as Record<string, unknown>,
-        existente.toObject(),
-      );
-    const turno = this.temCampo(dto as Record<string, unknown>, "turno")
-      ? (dto.turno ?? null)
-      : (existente.turno ?? null);
-    const motivo = this.temCampo(dto as Record<string, unknown>, "motivo")
-      ? (dto.motivo ?? null)
-      : (existente.motivo ?? null);
-    const observacao = this.temCampo(
-      dto as Record<string, unknown>,
-      "observacao",
-    )
-      ? (dto.observacao ?? null)
-      : (existente.observacao ?? null);
-    const instituicao = this.temCampo(
-      dto as Record<string, unknown>,
-      "instituicao",
-    )
-      ? (dto.instituicao ?? null)
-      : (existente.instituicao ?? null);
-    const tipoVinculo = this.temCampo(
-      dto as Record<string, unknown>,
-      "tipoVinculo",
-    )
-      ? (dto.tipoVinculo ?? null)
-      : (existente.tipoVinculo ?? null);
+      const tipo = this.temCampo(dto as Record<string, unknown>, "tipo")
+        ? (dto.tipo ?? existente.tipo)
+        : existente.tipo;
+      const inicioIso = this.temCampo(dto as Record<string, unknown>, "inicio")
+        ? (dto.inicio ?? existente.inicio.toISOString())
+        : existente.inicio.toISOString();
+      const fimIso = this.temCampo(dto as Record<string, unknown>, "fim")
+        ? (dto.fim ?? existente.fim.toISOString())
+        : existente.fim.toISOString();
+      const { diasSemana, diaSemana: diaSemanaNormalizado } =
+        this.resolverRecorrencia(
+          dto as unknown as Record<string, unknown>,
+          existente.toObject(),
+        );
+      const turno = this.temCampo(dto as Record<string, unknown>, "turno")
+        ? (dto.turno ?? null)
+        : (existente.turno ?? null);
+      const motivo = this.temCampo(dto as Record<string, unknown>, "motivo")
+        ? (dto.motivo ?? null)
+        : (existente.motivo ?? null);
+      const observacao = this.temCampo(
+        dto as Record<string, unknown>,
+        "observacao",
+      )
+        ? (dto.observacao ?? null)
+        : (existente.observacao ?? null);
+      const instituicao = this.temCampo(
+        dto as Record<string, unknown>,
+        "instituicao",
+      )
+        ? (dto.instituicao ?? null)
+        : (existente.instituicao ?? null);
+      const tipoVinculo = this.temCampo(
+        dto as Record<string, unknown>,
+        "tipoVinculo",
+      )
+        ? (dto.tipoVinculo ?? null)
+        : (existente.tipoVinculo ?? null);
 
-    const payload: RestricaoPayload = {
-      ...existente.toObject(),
-      tipo,
-      inicio: inicioIso,
-      fim: fimIso,
-      diasSemana,
-      diaSemana: diaSemanaNormalizado,
-      turno,
-      motivo,
-      observacao,
-      instituicao,
-      tipoVinculo,
-    };
+      const payload: RestricaoPayload = {
+        ...existente.toObject(),
+        tipo,
+        inicio: inicioIso,
+        fim: fimIso,
+        diasSemana,
+        diaSemana: diaSemanaNormalizado,
+        turno,
+        motivo,
+        observacao,
+        instituicao,
+        tipoVinculo,
+      };
 
-    const { inicio, fim } = this.datas(payload, {
-      inicio: existente.inicio,
-      fim: existente.fim,
+      const { inicio, fim } = this.datas(payload, {
+        inicio: existente.inicio,
+        fim: existente.fim,
     });
     const {
       motivo: motivoNormalizado,
@@ -448,6 +526,7 @@ export class RestricoesService {
         fim,
         diasSemana,
         ignorarId: restricaoId,
+        session,
       })
     ) {
       throw new ConflictException(
@@ -455,6 +534,9 @@ export class RestricoesService {
       );
     }
 
+    await this.verificarVinculosConcorrentes(id, vinculosAnteriores, {
+      profissionalId: id, tipo, inicio, fim, diasSemana, turno,
+    }, session, restricaoId);
     const overrideRecorrencia =
       this.temCampo(dto as Record<string, unknown>, "diasSemana") ||
       this.temCampo(dto as Record<string, unknown>, "diaSemana");
@@ -501,7 +583,7 @@ export class RestricoesService {
             ? (tipoVinculoNormalizado ?? null)
             : (existente.tipoVinculo ?? undefined),
         }),
-        { new: true },
+        { new: true, session },
       )
       .exec();
 
@@ -510,6 +592,7 @@ export class RestricoesService {
         "Restrição não encontrada para o profissional",
       );
     return this.serializar(atualizado.toObject());
+    });
   }
 
   async listar(id: string) {
@@ -533,14 +616,20 @@ export class RestricoesService {
     await this.profissional(id);
     if (!Types.ObjectId.isValid(restricaoId))
       throw new BadRequestException("ID de restrição inválido");
-    const apagada = await this.model
-      .findOneAndDelete({ _id: restricaoId, profissionalId: id })
-      .exec();
-    if (!apagada)
-      throw new NotFoundException(
-        "Restrição não encontrada para o profissional",
-      );
-    return { removida: true };
+    const vinculosAnteriores = await this.vinculosAtuais(id);
+    return this.executarMutacao(async (session) => {
+      if (session) await protegerAgendas(this.model.db, session, [new Types.ObjectId(id)]);
+      const apagada = await this.model
+        .findOneAndDelete({ _id: restricaoId, profissionalId: id })
+        .session(session ?? null)
+        .exec();
+      if (!apagada)
+        throw new NotFoundException(
+          "Restrição não encontrada para o profissional",
+        );
+      await this.verificarVinculosConcorrentes(id, vinculosAnteriores, undefined, session);
+      return { removida: true };
+    });
   }
 
   /** Consulta de conflitos a ser reutilizada pelos futuros módulos de escalas. Intervalos inclusivos UTC. */
