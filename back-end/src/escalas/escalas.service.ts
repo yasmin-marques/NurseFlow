@@ -3,6 +3,7 @@ import { InjectConnection, InjectModel } from '@nestjs/mongoose';
 import { type ClientSession, type Connection, Model, Types } from 'mongoose';
 import type { UsuarioAutenticado } from '../common/auth/usuario-autenticado';
 import { executarTransacao } from '../common/utils/mongo-transaction';
+import { protegerAgendas } from '../common/utils/conflito-agenda';
 import { utcDate } from '../common/utils/date';
 import { chaveCarga } from '../configuracoes/configuracao.schema';
 import { ConfiguracoesService } from '../configuracoes/configuracoes.service';
@@ -25,6 +26,7 @@ import {
 import type { OpcaoPlantao } from './otimizador/otimizador';
 import {
   calcularPendenciasCobertura,
+  mapearSetoresCobertura,
   type AlocacaoPlantaoValidacao,
   type PendenciaCobertura,
   type ResumoCobertura,
@@ -76,6 +78,7 @@ interface AlteracaoPlantaoPreparada {
 const TIPOS_CONFLITO_INFORMATIVO = new Set([
   'CARGA_ABAIXO_DO_ESPERADO',
   'PROFISSIONAL_INDISPONIVEL',
+  'PROFISSIONAL_RPA_FORA_GERACAO',
   'INDISPONIBILIDADE',
   'DESCANSO_MES_ANTERIOR',
 ]);
@@ -668,7 +671,7 @@ export class EscalasService {
         fim: item.fim,
         diaSemana: item.diaSemana,
       })),
-      anteriores: await this.plantoesDoMesAnterior(escala.ano, escala.mes, inicioMes, session),
+      anteriores: await this.plantoesDosMesesAdjacentes(escala.ano, escala.mes, inicioMes, session),
       existentes: [],
       candidatas: alocacoes,
     });
@@ -679,6 +682,7 @@ export class EscalasService {
   async incluirPlantao(escalaId: string, dto: PlantaoDto, usuario: UsuarioAutenticado) {
     await executarTransacao(this.connection, async (session) => {
       const escala = await this.escalaEditavel(escalaId, dto.revisaoEsperada, session);
+      await protegerAgendas(this.connection, session, dto.equipe.map((item) => new Types.ObjectId(item.profissionalId)));
       await this.validarPlantao(escala, dto, session);
       const preparadas = await this.prepararLote(escala, [dto], session);
       await this.exigirReconhecimentoCobertura(escala, preparadas, session);
@@ -740,6 +744,12 @@ export class EscalasService {
   async salvarLotePlantoes(escalaId: string, dto: LotePlantoesDto, usuario: UsuarioAutenticado) {
     await executarTransacao(this.connection, async (session) => {
       const escala = await this.escalaEditavel(escalaId, dto.revisaoEsperada, session);
+      const idsExistentes = dto.alteracoes.flatMap((item) => item.plantaoId ? [new Types.ObjectId(item.plantaoId)] : []);
+      const vinculosExistentes = await this.relacionados.find({ plantaoId: { $in: idsExistentes } }).select('profissionalId').session(session).lean().exec();
+      await protegerAgendas(this.connection, session, [
+        ...vinculosExistentes.map((item) => item.profissionalId),
+        ...dto.alteracoes.flatMap((item) => item.equipe.map((profissional) => new Types.ObjectId(profissional.profissionalId))),
+      ]);
       const preparadas = await this.prepararLote(escala, dto.alteracoes, session);
       const erros = await this.errosDoLote(escala, dto.alteracoes, session, preparadas);
       const errosBloqueantes = dto.forcarConflitos ? erros.filter((erro) => !conflitoEmergencialPodeSerForcado(erro)) : erros;
@@ -816,6 +826,11 @@ export class EscalasService {
       const escala = await this.escalaEditavel(escalaId, dto.revisaoEsperada, session);
       const plantao = await this.plantoes.findOne({ _id: plantaoId, escalaId: escala._id }).session(session).lean().exec();
       if (!plantao) throw new NotFoundException('Plantão não encontrado nesta escala.');
+      const vinculosExistentes = await this.relacionados.find({ plantaoId: plantao._id }).select('profissionalId').session(session).lean().exec();
+      await protegerAgendas(this.connection, session, [
+        ...vinculosExistentes.map((item) => item.profissionalId),
+        ...dto.equipe.map((item) => new Types.ObjectId(item.profissionalId)),
+      ]);
       await this.validarPlantao(escala, dto, session, plantao._id);
       const preparadas = await this.prepararLote(escala, [{ ...dto, plantaoId }], session);
       const preparada = preparadas[0];
@@ -977,7 +992,7 @@ export class EscalasService {
       duracaoHoras: horario.horas,
       tipo: dto.tipo,
     }));
-    const anteriores = await this.plantoesDoMesAnterior(escala.ano, escala.mes, inicioMes, session);
+    const anteriores = await this.plantoesDosMesesAdjacentes(escala.ano, escala.mes, inicioMes, session);
     const erros = validarAlocacoesPlantao({
       ano: escala.ano,
       mes: escala.mes,
@@ -1155,7 +1170,7 @@ export class EscalasService {
         fim: item.fim,
         diaSemana: item.diaSemana,
       })),
-      anteriores: await this.plantoesDoMesAnterior(escala.ano, escala.mes, inicioMes, session),
+      anteriores: await this.plantoesDosMesesAdjacentes(escala.ano, escala.mes, inicioMes, session),
       existentes: [],
       foco: profissionaisAfetados,
     };
@@ -1594,18 +1609,7 @@ export class EscalasService {
     );
     if (session) consulta.session(session);
     const subsetores = await consulta.lean().exec();
-    return setores.map((setor) => ({
-      id: String(setor._id),
-      nome: setor.nome,
-      plantao24h: setor.plantao24h,
-      subsetores: subsetores
-        .filter((subsetor) => String(subsetor.setorId) === String(setor._id))
-        .map((subsetor) => ({
-          id: String(subsetor._id),
-          nome: subsetor.nome,
-          tecnicos: subsetor.plantao24h.tecnicos,
-        })),
-    }));
+    return mapearSetoresCobertura(setores, subsetores);
   }
 
   private async administradorDe(usuarioId: string, session?: ClientSession): Promise<Types.ObjectId> {
@@ -1622,21 +1626,27 @@ export class EscalasService {
     return new Map(lista.map((u) => [String(u._id), u.nome]));
   }
 
-  /** Plantões dos últimos dias da escala do mês anterior (qualquer status), para herdar o descanso. */
-  private async plantoesDoMesAnterior(
+  /** Plantões próximos às fronteiras dos meses adjacentes, para validar o descanso. */
+  private async plantoesDosMesesAdjacentes(
     ano: number,
     mes: number,
     inicioMes: Date,
     session?: ClientSession,
   ): Promise<PlantaoAnterior[]> {
     const anterior = mes === 1 ? { ano: ano - 1, mes: 12 } : { ano, mes: mes - 1 };
-    const consultaEscala = this.escalas.findOne(anterior, { _id: 1 });
+    const seguinte = mes === 12 ? { ano: ano + 1, mes: 1 } : { ano, mes: mes + 1 };
+    const periodos = [anterior, seguinte].filter((periodo) => periodo.ano >= 1 && periodo.ano <= 9999);
+    const consultaEscala = this.escalas.find({ $or: periodos }, { _id: 1 });
     if (session) consultaEscala.session(session);
-    const escala = await consultaEscala.lean().exec();
-    if (!escala) return [];
+    const escalas = await consultaEscala.lean().exec();
+    if (!escalas.length) return [];
+    const inicioSeguinte = utcDate(ano, mes, 1);
     const consultaPlantoes = this.plantoes.find({
-      escalaId: escala._id,
-      data: { $gte: new Date(inicioMes.getTime() - 5 * MS_DIA), $lt: inicioMes },
+      escalaId: { $in: escalas.map((escala) => escala._id) },
+      $or: [
+        { data: { $gte: new Date(inicioMes.getTime() - 5 * MS_DIA), $lt: inicioMes } },
+        { data: { $gte: inicioSeguinte, $lt: new Date(inicioSeguinte.getTime() + 5 * MS_DIA) } },
+      ],
     });
     if (session) consultaPlantoes.session(session);
     const plantoes = await consultaPlantoes.lean().exec();

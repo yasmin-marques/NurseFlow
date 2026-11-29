@@ -98,38 +98,49 @@ export function ExchangesPage({ onCountChange }: { onCountChange?: (count: numbe
   const [notice, setNotice] = useState<string | null>(null)
   const dialogRef = useRef<HTMLDivElement>(null)
   const focusReturnRef = useRef<HTMLElement | null>(null)
-  const changeTab = (next: TrocaTab) => { setSelected(null); setDetailsOpen(false); setValidation(null); setTab(next) }
+  const listRequest = useRef(0)
+  const detailRequest = useRef(0)
+  const savingRef = useRef(false)
+  const operations = useRef(new Map<string, string>())
+  const changeTab = (next: TrocaTab) => { if (next !== tab) listRequest.current++; detailRequest.current++; setSelected(null); setDetailsOpen(false); setValidation(null); setTab(next) }
 
   const load = useCallback(async () => {
+    const requestId = ++listRequest.current
     setLoading(true); setError(null)
     try {
       const page = await listarTrocas({ status: tab, ano: year, mes: month })
+      if (requestId !== listRequest.current) return
       setItems(page.itens); setCounts({ pendentes: page.contadores.pendentes, aprovadas: page.contadores.aprovadas, recusadas: page.contadores.recusadas }); onCountChange?.(page.contadores.aguardandoCoordenacao)
-    } catch (cause) { setError(cause instanceof Error ? cause.message : 'Não foi possível carregar as solicitações.') }
-    finally { setLoading(false) }
+    } catch (cause) { if (requestId === listRequest.current) setError(cause instanceof Error ? cause.message : 'Não foi possível carregar as solicitações.') }
+    finally { if (requestId === listRequest.current) setLoading(false) }
   }, [tab, year, month, onCountChange])
   useEffect(() => {
     let cancelled = false
     queueMicrotask(() => { if (!cancelled) void load() })
-    return () => { cancelled = true }
+    return () => { cancelled = true; listRequest.current++; detailRequest.current++ }
   }, [load])
 
   const openDetails = async (item: Troca, expand = true) => {
+    const requestId = ++detailRequest.current
     setSelected(item); setDetailsOpen(expand); setValidation(null); setError(null)
     try {
       const detail = await obterTroca(item.id)
+      if (requestId !== detailRequest.current) return null
       setSelected(detail)
       if (detail.status !== 'aguardando_coordenacao') return { detail, validation: null }
 
       try {
         const validation = await validarTroca(item.id)
+        if (requestId !== detailRequest.current) return null
         setValidation(validation)
         return { detail, validation }
       } catch (cause) {
+        if (requestId !== detailRequest.current) return null
         setError(cause instanceof Error ? `Detalhes carregados, mas não foi possível validar a troca. ${cause.message}` : 'Detalhes carregados, mas não foi possível validar a troca.')
         return { detail, validation: null }
       }
     } catch (cause) {
+      if (requestId !== detailRequest.current) return null
       setError(cause instanceof Error ? cause.message : 'Não foi possível carregar os detalhes.')
       return null
     }
@@ -158,13 +169,17 @@ export function ExchangesPage({ onCountChange }: { onCountChange?: (count: numbe
 
   const decide = async () => {
     const limiteAtingido = validation?.avisos.some((item) => item.codigo === 'LIMITE_ATINGIDO') ?? false
-    if (!selected || dialog === 'approve' && (validation?.impedimentos.length || limiteAtingido && (!exception || !reason.trim()))) return
+    if (savingRef.current || !selected || !dialog || dialog === 'approve' && (!validation || validation.impedimentos.length || limiteAtingido && (!exception || !reason.trim()))) return
+    savingRef.current = true
     setSaving(true); setError(null)
+    const operationKey = JSON.stringify([selected.id, dialog, dialog === 'approve' ? validation?.revisaoEsperada : 0, dialog === 'approve' && exception, reason.trim()])
+    const operacaoId = operations.current.get(operationKey) ?? crypto.randomUUID()
+    operations.current.set(operationKey, operacaoId)
     try {
-      const operacaoId = crypto.randomUUID()
       if (dialog === 'approve') await aprovarTroca(selected.id, { revisaoEsperada: validation!.revisaoEsperada, operacaoId,
         excecaoLimite: exception, justificativa: exception ? reason.trim() : undefined })
       else await recusarTroca(selected.id, { revisaoEsperada: 0, operacaoId, justificativa: reason.trim() || undefined })
+      operations.current.delete(operationKey)
       setNotice(dialog === 'approve' ? 'Troca aprovada e confirmada pelo servidor.' : 'Troca recusada e confirmada pelo servidor.')
       setDialog(null); setSelected(null); setDetailsOpen(false); setValidation(null); setReason(''); setException(false)
       window.dispatchEvent(new Event('nurseflow:trocas-updated'))
@@ -176,7 +191,7 @@ export function ExchangesPage({ onCountChange }: { onCountChange?: (count: numbe
           ? `Não foi possível concluir. ${cause.message}`.split('. ').slice(0, 2).join('. ')
           : 'Não foi possível concluir a decisão. Atualize os dados.')
     }
-    finally { setSaving(false) }
+    finally { savingRef.current = false; setSaving(false) }
   }
   const askDecision = async (item: Troca, decision: 'approve' | 'reject', trigger: HTMLElement) => {
     focusReturnRef.current = trigger
@@ -203,6 +218,8 @@ export function ExchangesPage({ onCountChange }: { onCountChange?: (count: numbe
         yearId="exchange-year"
         yearAriaLabel="Ano das solicitações"
         onChange={(next) => {
+          listRequest.current++
+          detailRequest.current++
           setSelected(null)
           setDetailsOpen(false)
           setValidation(null)
@@ -232,7 +249,7 @@ export function ExchangesPage({ onCountChange }: { onCountChange?: (count: numbe
             aria-expanded={expanded}
             aria-controls={`exchange-details-${item.id}`}
             onClick={() => {
-              if (expanded) setDetailsOpen(false)
+              if (expanded) { detailRequest.current++; setDetailsOpen(false) }
               else if (selected?.id === item.id) setDetailsOpen(true)
               else void openDetails(item)
             }}

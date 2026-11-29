@@ -16,6 +16,7 @@ import {
   isValidObjectId,
 } from 'mongoose';
 import { executarTransacao } from '../common/utils/mongo-transaction';
+import { protegerAgendas } from '../common/utils/conflito-agenda';
 import {
   AuditoriaExtra,
   AuditoriaExtraDocument,
@@ -1133,6 +1134,7 @@ export class ExtrasService {
         escalaId = escalaDoPeriodo?._id ?? null;
       }
       if (options?.validar) {
+        await protegerAgendas(this.connection, session, [substitutoId]);
         await this.validar(dto, session);
       }
 
@@ -1224,6 +1226,7 @@ export class ExtrasService {
       }
 
       if (options?.validar) {
+        await protegerAgendas(this.connection, session, [atual.substitutoId, ...(substitutoId ? [substitutoId] : [])]);
         const mergedDto: ValidarExtraDto = {
           data: (dto.data ?? atual.data) as string,
           opcao: (dto.opcao ?? atual.opcao) as ExtraOpcao,
@@ -1527,6 +1530,7 @@ export class ExtrasService {
       if (extra.situacao === ExtraProgramadoSituacao.CANCELADO) {
         throw new ConflictException('Não é possível vincular um extra cancelado.');
       }
+      await protegerAgendas(this.connection, session, [extra.substitutoId]);
 
       let escala: Escala & { _id: Types.ObjectId };
       if (dto.escalaId) {

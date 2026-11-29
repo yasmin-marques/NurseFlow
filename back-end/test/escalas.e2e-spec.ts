@@ -11,13 +11,15 @@ import { aplicarMigrations, type BancoDeTeste, iniciarBanco } from './helpers';
 
 const SENHA = 'senha-de-teste-123';
 
-/** Dublê do otimizador: registra o problema recebido e aloca o 1º profissional compatível no dia 1 de cada setor. */
+/** Dublê do otimizador: registra o problema recebido e aloca, em cada setor, o 1º enfermeiro DAQUELE setor (setor fixo). */
 class OtimizadorFalso extends OtimizadorEscala {
   problemas: ProblemaOtimizacao[] = [];
   falhar = false;
   duplicarVinculo = false;
   respeitarFixas = false;
   respostaIncompativel = false;
+  /** Simula um otimizador defeituoso que aloca o enfermeiro fora do seu setor fixo. */
+  alocarForaDoSetor = false;
   bloquear = false;
   private liberar?: () => void;
   cancelamentos: string[] = [];
@@ -50,15 +52,14 @@ class OtimizadorFalso extends OtimizadorEscala {
       return { versao_contrato: 1, capacidades: [], alocacoes: [], descobertos: [], estatisticas: {} } as unknown as SolucaoOtimizacao;
     }
     const enf = problema.profissionais.find((p) => p.formacao === 'enfermeiro')!;
-    const alocacoes: SolucaoOtimizacao['alocacoes'] = problema.setores.map((s) => ({
-      profissional_id: enf.id,
-      setor_id: s.id,
-      dia: 1 + problema.setores.indexOf(s) * 4,
-      opcao: '24h',
-      extra: false,
-    }));
+    const alocacoes: SolucaoOtimizacao['alocacoes'] = problema.setores.flatMap((s, indice) => {
+      const doSetor = this.alocarForaDoSetor ? enf : problema.profissionais.find((p) => p.formacao === 'enfermeiro' && p.setor_id === s.id);
+      return doSetor
+        ? [{ profissional_id: doSetor.id, setor_id: s.id, dia: 1 + indice * 4, opcao: '24h' as const, extra: false }]
+        : [];
+    });
     if (this.duplicarVinculo) alocacoes.push({ ...alocacoes[0] });
-    alocacoes.push({ ...alocacoes[0], dia: 21, extra: true });
+    if (alocacoes[0]) alocacoes.push({ ...alocacoes[0], dia: 21, extra: true });
     if (this.respeitarFixas) {
       for (const fixa of problema.alocacoes_fixas) {
         alocacoes.push({
@@ -75,7 +76,7 @@ class OtimizadorFalso extends OtimizadorEscala {
       versao_contrato: 6,
       capacidades: ['alocacoes_fixas'],
       alocacoes,
-      descobertos: [{ setor_id: problema.setores[0].id, dia: 2, turno: '24h', funcao: 'tecnicos', necessario: 1, alocado: 0, faltam: 1 }],
+      descobertos: [{ setor_id: problema.setores[0].id, dia: 2, turno: 'noturno', funcao: 'tecnicos', necessario: 1, alocado: 0, faltam: 1 }],
       estatisticas: {
         status: 'OPTIMAL',
         otimo: true,
@@ -121,6 +122,12 @@ describe('Geração automática de escalas (e2e)', () => {
     (await http.post('/auth/login').send({ email, senha: SENHA, perfil }).expect(200)).body.accessToken as string;
   const colecao = (nome: string) => mongo.db().collection(nome);
   const gerar = (corpo: object, token = tokenCoord) => http.post('/escalas/gerar').set(auth(token)).send(corpo);
+  /** Define o setor fixo dos dois profissionais de teste (direto no banco: é preparação de cenário). */
+  const atribuirSetor = (setorId: string) =>
+    colecao('profissionaisDaSaude').updateMany(
+      { _id: { $in: [idEnf, idTec].map((id) => new mongoose.Types.ObjectId(id)) } },
+      { $set: { setorId: new mongoose.Types.ObjectId(setorId) } },
+    );
   const configurarCargas = (ano: number, mes: number, plantoes24h: number, diasMes = 31) =>
     http.put(`/configuracoes/cargas?ano=${ano}&mes=${mes}`).set(auth(tokenCoord)).send({ vinculo: 'clt', diasMes, plantoes24h, plantoes12h: 0 });
 
@@ -157,7 +164,6 @@ describe('Geração automática de escalas (e2e)', () => {
     // desejados com `atribuirSetor`, e a geração ignora profissionais cujo setor está fora do escopo).
     const quantitativoBase = { enfermeiros: 0, tecnicos: 0 };
     const setorBase = (await http.post('/setores').set(auth(tokenCoord)).send({ nome: 'Setor de partida', plantao24h: quantitativoBase }).expect(201)).body.id as string;
-    await http.patch(`/setores/${setorBase}/inativar`).set(auth(tokenCoord)).expect(200);
     const criar = async (nome: string, cpf: string, coren: string, formacao: string, email: string) =>
       (
         await http
@@ -168,6 +174,8 @@ describe('Geração automática de escalas (e2e)', () => {
       ).body.id as string;
     idEnf = await criar('Ana Souza', '529.982.247-25', 'COREN-CE 111111', 'enfermeiro', 'ana@nurseflow.com');
     idTec = await criar('Rafael Lima', '390.533.447-05', 'COREN-CE 222222', 'tecnico', 'rafael@nurseflow.com');
+    // Só inativa depois dos cadastros: o backend recusa vincular profissional a setor inativo.
+    await http.patch(`/setores/${setorBase}/inativar`).set(auth(tokenCoord)).expect(200);
     tokenEnf = await login('ana@nurseflow.com');
   });
 
@@ -272,6 +280,8 @@ describe('Geração automática de escalas (e2e)', () => {
     let setorB: string;
     let escalaId: string;
     let plantaoManualId: string;
+    let idEnfB: string;
+    let idTecB: string;
 
     beforeAll(async () => {
       const plantao24h = { enfermeiros: 1, tecnicos: 1 };
@@ -323,16 +333,26 @@ describe('Geração automática de escalas (e2e)', () => {
       expect(res.body.plantoes).toHaveLength(3);
       expect(res.body.plantoes.filter((p: { tipo: string }) => p.tipo === 'extra')).toHaveLength(1);
       expect(res.body.plantoes[0]).toMatchObject({ horarioInicio: '07:00', horarioFim: '07:00', duracaoHoras: 24 });
-      expect(res.body.plantoes[0].profissionais[0]).toMatchObject({
+      // Cada plantão só tem profissionais do próprio setor (setor fixo): Ana é da UTI, Bia da Emergência.
+      const plantaoDaUti = res.body.plantoes.find((p: { setor: { id: string } }) => p.setor.id === setorA);
+      const plantaoDaEmergencia = res.body.plantoes.find((p: { setor: { id: string }; tipo: string }) => p.setor.id === setorB && p.tipo === 'regular');
+      expect(plantaoDaEmergencia.profissionais.map((p: { id: string }) => p.id)).toEqual([idEnfB]);
+      expect(plantaoDaUti.profissionais[0]).toMatchObject({
         id: idEnf,
         nome: 'Ana Souza',
         formacao: 'enfermeiro',
         lideranca: true,
         origemCobertura: 'regular',
       });
-      expect(res.body.pendencias).toEqual([
-        expect.objectContaining({ setor: 'Emergência', data: '2026-10-02', turno: '24h', funcao: 'tecnicos', faltam: 1 }),
-      ]);
+      // As pendências são recalculadas a partir do que foi persistido (não da lista do solver):
+      // 31 dias x 2 turnos x 2 funções x 2 setores = 248 posições, menos 3 plantões de 24h (2 turnos cada).
+      expect(res.body.pendencias).toHaveLength(242);
+      expect(res.body.pendencias).toContainEqual(
+        expect.objectContaining({ setor: 'Emergência', data: '2026-10-01', turno: 'diurno', funcao: 'tecnicos', faltam: 1 }),
+      );
+      expect(res.body.pendencias).not.toContainEqual(
+        expect.objectContaining({ setor: 'Emergência', data: '2026-10-01', funcao: 'enfermeiros' }),
+      );
       expect(res.body.conflitos).toEqual(
         expect.arrayContaining([
           expect.objectContaining({ tipo: 'INDISPONIBILIDADE', profissionalId: idEnf, motivo: 'ferias', dias: [10, 11, 12] }),
@@ -354,23 +374,28 @@ describe('Geração automática de escalas (e2e)', () => {
       const problema = otimizador.problemas.at(-1)!;
       expect(problema.setores.map((setor) => setor.id)).toEqual([setorA]);
       expect(problema.setores[0].plantao24h.enfermeiros).toBe(1);
-      expect(gerada.body.escopo).toEqual({ setorIds: [setorA], turnos: ['diurno', 'noturno'] });
+      // O otimizador recebe só o setor pedido, mas os metadados e a cobertura gravados
+      // consideram todos os setores ativos (EscalaGeracaoService.gravar).
+      expect([...gerada.body.escopo.setorIds].sort()).toEqual([setorA, setorB].sort());
+      expect(gerada.body.escopo.turnos).toEqual(['diurno', 'noturno']);
 
       await gerar({ ano: 2026, mes: 8, setorIds: ['64b7f0f0f0f0f0f0f0f0f0f0'] }).expect(422);
       expect(await colecao('escalas').countDocuments({ ano: 2026, mes: 8 })).toBe(0);
     });
 
-    it('reserva extra ativo fora do escopo sem materializá-lo como alocação fixa', async () => {
+    it('não materializa nem consome extra programado em setor fora do escopo', async () => {
       await configurarCargas(2028, 2, 4, 29).expect(200);
       const extra = await http.post('/extras').set(auth(tokenCoord)).send({
-        data: '2028-02-01', opcao: '12d', setorId: setorB, funcao: 'enfermeiro', substitutoId: idEnf, motivo: 'reforco',
+        data: '2028-02-01', opcao: '12d', setorId: setorB, funcao: 'enfermeiro', substitutoId: idEnfB, motivo: 'reforco',
       }).expect(201);
 
       await gerar({ ano: 2028, mes: 2, setorIds: [setorA] }).expect(201);
       const problema = otimizador.problemas.at(-1)!;
       expect(problema.alocacoes_fixas).toEqual([]);
-      expect(problema.profissionais.find((p) => p.id === idEnf)?.turnos_bloqueados).toContainEqual({ dia: 1, turno: 'diurno' });
-      expect(extra.body._id).toBeDefined();
+      expect(problema.profissionais.map((p) => p.id)).not.toContain(idEnfB); // setor fixo fora do escopo
+      const persistido = await colecao('extrasProgramados').findOne({ _id: new mongoose.Types.ObjectId(extra.body._id) });
+      expect(persistido?.escalaId ?? null).toBeNull();
+      expect(persistido?.plantaoProfissionalId ?? null).toBeNull();
     });
 
     it('reconcilia o mesmo extra em duas gerações sem duplicar vínculo nem trocar seu ID', async () => {
@@ -433,8 +458,27 @@ describe('Geração automática de escalas (e2e)', () => {
       );
       expect(criado.body.escala.revisao).toBe(antes.body.escala.revisao + 1);
       expect(criado.body.pendencias).not.toContainEqual(
-        expect.objectContaining({ setorId: setorA, data: '2026-10-14', turno: '24h', funcao: 'tecnicos' }),
+        expect.objectContaining({ setorId: setorA, data: '2026-10-14', funcao: 'tecnicos' }),
       );
+
+      // Setor fixo: mover o plantão de Ana/Rafael (UTI) para a Emergência é recusado e nada é gravado.
+      const emSetorAlheio = await http
+        .patch(`/escalas/${escalaId}/plantoes/${plantaoManualId}`)
+        .set(auth(tokenCoord))
+        .send({
+          revisaoEsperada: criado.body.escala.revisao,
+          setorId: setorB,
+          data: '2026-10-15',
+          opcao: '24h',
+          tipo: 'extra',
+          coberturaReconhecida: true,
+          equipe: [
+            { profissionalId: idEnf, funcao: 'enfermeiro', lideranca: true },
+            { profissionalId: idTec, funcao: 'tecnico' },
+          ],
+        })
+        .expect(422);
+      expect(emSetorAlheio.body.erros.join(' ')).toMatch(/pertence ao setor UTI e não pode ser escalado no setor Emergência/);
 
       const editado = await http
         .patch(`/escalas/${escalaId}/plantoes/${plantaoManualId}`)
@@ -447,8 +491,8 @@ describe('Geração automática de escalas (e2e)', () => {
           tipo: 'extra',
           coberturaReconhecida: true,
           equipe: [
-            { profissionalId: idEnf, funcao: 'enfermeiro', lideranca: true, origemCobertura: 'restricao' },
-            { profissionalId: idTec, funcao: 'tecnico' },
+            { profissionalId: idEnfB, funcao: 'enfermeiro', lideranca: true, origemCobertura: 'restricao' },
+            { profissionalId: idTecB, funcao: 'tecnico' },
           ],
         })
         .expect(200);
@@ -459,15 +503,16 @@ describe('Geração automática de escalas (e2e)', () => {
         horarioInicio: '07:00',
         duracaoHoras: 24,
       });
-      expect(editado.body.pendencias).toContainEqual(
-        expect.objectContaining({ setorId: setorA, data: '2026-10-14', turno: '24h', funcao: 'enfermeiros' }),
-      );
-      expect(editado.body.pendencias).not.toContainEqual(
-        expect.objectContaining({ setorId: setorB, data: '2026-10-15', turno: '24h', funcao: 'enfermeiros' }),
-      );
-      expect(editado.body.pendencias).not.toContainEqual(
-        expect.objectContaining({ setorId: setorB, data: '2026-10-15', turno: '24h', funcao: 'tecnicos' }),
-      );
+      for (const turno of ['diurno', 'noturno']) {
+        expect(editado.body.pendencias).toContainEqual(
+          expect.objectContaining({ setorId: setorA, data: '2026-10-14', turno, funcao: 'enfermeiros' }),
+        );
+      }
+      for (const funcao of ['enfermeiros', 'tecnicos']) {
+        expect(editado.body.pendencias).not.toContainEqual(
+          expect.objectContaining({ setorId: setorB, data: '2026-10-15', funcao }),
+        );
+      }
       expect(await colecao('auditoriaEscalas').countDocuments({ escalaId: new mongoose.Types.ObjectId(escalaId) })).toBe(2);
       const auditoria = await colecao('auditoriaEscalas').findOne({
         escalaId: new mongoose.Types.ObjectId(escalaId),
@@ -517,7 +562,7 @@ describe('Geração automática de escalas (e2e)', () => {
         .set(auth(tokenCoord))
         .send({
           ...corpo,
-          data: '2026-10-01',
+          data: '2026-10-06', // Ana (UTI) tem plantão de 24h em 05/10: descanso de 72h
           equipe: [{ profissionalId: idEnf, funcao: 'enfermeiro' }],
         })
         .expect(422);
@@ -581,12 +626,13 @@ describe('Geração automática de escalas (e2e)', () => {
       const validacao = await http.post(validarUrl).set(auth(tokenCoord)).send(lote).expect(200);
       expect(validacao.body).toMatchObject({ revisao: plantaoExistente.body.escala.revisao, valida: true, erros: [] });
       expect(validacao.body.requerConfirmacaoCobertura).toBe(true);
-      expect(validacao.body.cobertura).toEqual({ posicoesExigidas: 124, posicoesPreenchidas: 2, percentual: 1 });
+      // 31 dias x 2 turnos x 2 funções x 2 setores ativos (UTI e Emergência).
+      expect(validacao.body.cobertura).toEqual({ posicoesExigidas: 248, posicoesPreenchidas: 6, percentual: 2 });
       expect(validacao.body.pendencias).toEqual(expect.arrayContaining([
         expect.objectContaining({
           setorId: setorA,
           data: '2030-01-02',
-          turno: '24h',
+          turno: 'diurno',
           funcao: 'enfermeiros',
           necessario: 1,
           alocado: 0,
@@ -985,6 +1031,7 @@ describe('Geração automática de escalas (e2e)', () => {
         })
         .expect(201);
       setorPublicacaoB = segundoSetor.body.id;
+      await atribuirSetor(setorPublicacao);
     });
 
     const prepararPeriodo = async (ano: number, mes: number, setorIds = [setorPublicacao]) => {
@@ -1307,6 +1354,7 @@ describe('Geração automática de escalas (e2e)', () => {
     it('rejeita o excesso de carga sem gravar vínculo ou plantão parcial', async () => {
       await http.patch('/configuracoes/limites?ano=2027&mes=1').set(auth(tokenCoord)).send({ limitePlantoes: 1, maxExtras: 0 }).expect(200);
       await configurarCargas(2027, 1, 1).expect(200);
+      await atribuirSetor((await colecao('setores').findOne({ nome: 'UTI' }))!._id.toString());
       const escala = await http.post('/escalas').set(auth(tokenCoord)).send({ ano: 2027, mes: 1 }).expect(201);
       const escalaId = escala.body.escala.id as string;
       const primeiro = await http
@@ -1405,6 +1453,7 @@ describe('Geração automática de escalas (e2e)', () => {
         .set(auth(tokenCoord))
         .send({ nome: 'Setor de contrato incompatível', plantao24h: { enfermeiros: 1, tecnicos: 0 } })
         .expect(201);
+      await atribuirSetor(setor.body.id);
       otimizador.respostaIncompativel = true;
       try {
         await gerar({ mes: 1, ano: 2031, setorIds: [setor.body.id] }).expect(409);
@@ -1422,6 +1471,7 @@ describe('Geração automática de escalas (e2e)', () => {
         .set(auth(tokenCoord))
         .send({ nome: 'Setor de fingerprint', plantao24h: { enfermeiros: 1, tecnicos: 0 } })
         .expect(201);
+      await atribuirSetor(setor.body.id);
       const extra = await http
         .post('/extras')
         .set(auth(tokenCoord))
@@ -1462,6 +1512,7 @@ describe('Geração automática de escalas (e2e)', () => {
           plantao24h: { enfermeiros: 1, tecnicos: 0 },
         })
         .expect(201);
+      await atribuirSetor(setor.body.id);
       const plantoesAntes = await colecao('plantoes').countDocuments();
       const operacaoId = 'c2c75b7e-f622-4a14-8d55-2e5e2c36cb02';
       otimizador.bloquear = true;

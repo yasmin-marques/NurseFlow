@@ -5,9 +5,11 @@ import { AuditoriaEscala, AuditoriaEscalaSchema, AuditoriaTroca, AuditoriaTrocaS
 import { Restricao, RestricaoSchema } from '../restricoes/restricao.schema';
 import { Profissional, ProfissionalSchema } from '../profissionais/schemas/profissional.schema';
 import { Setor, SetorSchema } from '../setores/schemas/setor.schema';
+import { Subsetor, SubsetorSchema } from '../setores/schemas/subsetor.schema';
 import { Usuario, UsuarioSchema } from '../usuarios/schemas/usuario.schema';
 import { Administrador, AdministradorSchema } from '../usuarios/schemas/administrador.schema';
 import { GoogleAgendaModule } from '../google-agenda/google-agenda.module';
+import { ExtraProgramado, ExtraProgramadoSchema } from '../extras/extras.schema';
 import { TrocasController } from './trocas.controller';
 import { MinhasTrocasController } from './minhas-trocas.controller';
 import { TrocasService } from './trocas.service';
@@ -30,7 +32,9 @@ import { NotificacoesTrocasController } from './notificacoes-trocas.controller';
     { name: Administrador.name, schema: AdministradorSchema },
     { name: Configuracao.name, schema: ConfiguracaoSchema },
     { name: Setor.name, schema: SetorSchema },
+    { name: Subsetor.name, schema: SubsetorSchema },
     { name: Restricao.name, schema: RestricaoSchema },
+    { name: ExtraProgramado.name, schema: ExtraProgramadoSchema },
   ])],
   controllers: [MinhasTrocasController, TrocasController, NotificacoesTrocasController],
   providers: [TrocasService, MinhasTrocasService],
