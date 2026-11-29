@@ -177,4 +177,61 @@ describe('Escala do profissional (e2e)', () => {
     const dia3 = await http.get(`/escala-profissional/geral/dia?data=${dia(rascunho, 3)}`).set(auth(tokenAna)).expect(200);
     expect(dia3.body).toMatchObject({ publicada: false, enfermeiros: [], tecnicos: [] });
   });
+
+  describe('próximos plantões da visão geral (/minha-escala/plantoes)', () => {
+    const proximoMes = mesRelativo(1);
+    const distante = mesRelativo(7);
+    const idProfissional = async (coren: string) =>
+      (await mongo.db().collection('profissionaisDaSaude').findOne({ coren }))!._id;
+    /** Insere um plantão "vivo" (coleções operacionais) para o profissional na escala do período. */
+    const alocar = async (periodo: { ano: number; mes: number }, d: number, profissionalId: unknown, status?: string) => {
+      const db = mongo.db();
+      let escala = await db.collection('escalas').findOne({ ...periodo });
+      if (!escala) {
+        const _id = new ObjectId();
+        const administradorId = (await db.collection('administradores').findOne({}))!._id;
+        await db.collection('escalas').insertOne({ _id, administradorId, ...periodo, status, revisao: 1, versaoPublicada: 0, dataCriacao: new Date(), geracao: {} });
+        escala = { _id };
+      }
+      const setorId = (await db.collection('setores').findOne({ nome: 'Setor A' }))!._id;
+      const plantaoId = new ObjectId();
+      await db.collection('plantoes').insertOne({ _id: plantaoId, escalaId: escala._id, setorId, data: new Date(`${dia(periodo, d)}T00:00:00Z`), horarioInicio: '07:00', horarioFim: '19:00', duracaoHoras: 12, tipo: 'regular' });
+      await db.collection('profissionaisRelacionados').insertOne({ plantaoId, profissionalId, funcao: 'tecnico', lideranca: false, origemCobertura: 'regular' });
+      return String(plantaoId);
+    };
+    const listar = async (token: string) =>
+      (await http.get('/minha-escala/plantoes').set(auth(token)).expect(200)).body.plantoes as { id: string; data: string }[];
+    let doProximoMes: string;
+
+    beforeAll(async () => {
+      const camila = await idProfissional('COREN-CE 710002');
+      const bruno = await idProfissional('COREN-CE 710003');
+      doProximoMes = await alocar(proximoMes, 15, camila, 'publicada');
+      await alocar(proximoMes, 16, bruno);
+      await alocar(distante, 15, camila, 'publicada'); // além da janela de 120 dias
+    });
+
+    it('lista só os plantões publicados do próprio profissional dentro da janela', async () => {
+      const plantoes = await listar(tokenCamila);
+      expect(plantoes).toEqual([
+        expect.objectContaining({ id: doProximoMes, setor: 'Setor A', funcao: 'tecnico', lideranca: false, duracaoHoras: 12, escala: proximoMes }),
+      ]);
+      expect(plantoes[0].data.slice(0, 10)).toBe(dia(proximoMes, 15));
+      expect(await listar(tokenAna)).toEqual([]);
+    });
+
+    it('não mostra plantões de escala em rascunho', async () => {
+      const rascunho = mesRelativo(3);
+      const id = await alocar(rascunho, 10, await idProfissional('COREN-CE 710002'));
+      expect((await listar(tokenCamila)).map((p) => p.id)).not.toContain(id);
+    });
+
+    // DEFEITO CONHECIDO: a escala com versão publicada que entra em revisão deixa de aparecer aqui, embora
+    // `/escala-profissional` continue mostrando a versão oficial. Quando for corrigido, troque por `it`.
+    it.failing('mantém os plantões oficiais enquanto a escala publicada está em revisão', async () => {
+      const revisao = mesRelativo(2); // escala "em_revisao" com versões publicadas (preparada no início)
+      const id = await alocar(revisao, 6, await idProfissional('COREN-CE 710002'));
+      expect((await listar(tokenCamila)).map((p) => p.id)).toContain(id);
+    });
+  });
 });

@@ -199,12 +199,11 @@ def test_cobre_minimo_de_tecnicos_separadamente_por_subsetor():
         {"id": "sub-a", "nome": "A", "tecnicos": 1},
         {"id": "sub-b", "nome": "B", "tecnicos": 1},
     ]
+    # Em 24x72, cobrir um posto todos os dias exige 4 profissionais por posto.
     profs = [
         *(prof(f"e{i}", c24=8) for i in range(4)),
-        prof("t-a1", "tecnico", c24=8, extras=7, subsetor_id="sub-a"),
-        prof("t-a2", "tecnico", c24=8, extras=7, subsetor_id="sub-a"),
-        prof("t-b1", "tecnico", c24=8, extras=7, subsetor_id="sub-b"),
-        prof("t-b2", "tecnico", c24=8, extras=7, subsetor_id="sub-b"),
+        *(prof(f"t-a{i}", "tecnico", c24=8, subsetor_id="sub-a") for i in range(4)),
+        *(prof(f"t-b{i}", "tecnico", c24=8, subsetor_id="sub-b") for i in range(4)),
     ]
     sol = resolver(problema(profs, setores))
     cobertura = Counter(
@@ -215,8 +214,8 @@ def test_cobre_minimo_de_tecnicos_separadamente_por_subsetor():
 
     assert sol.estatisticas.total_descobertos == 0
     for dia in range(1, DIAS + 1):
-        assert cobertura[(dia, "sub-a")] == 1
-        assert cobertura[(dia, "sub-b")] == 1
+        assert cobertura[(dia, "sub-a")] >= 1
+        assert cobertura[(dia, "sub-b")] >= 1
 
 
 def test_tecnico_sem_subsetor_nao_cobre_minimo_de_subsetor():
@@ -245,7 +244,6 @@ def test_plantao_12h_regular_cobre_somente_seu_turno_e_satisfaz_carga():
     sol = resolver(problema(
         [prof("e1", c24=0, c12=1)],
         [setor(dia=(1, 0), noite=(1, 0))],
-        dias=4,
     ))
     alocacao = sol.alocacoes[0]
     assert alocacao.opcao in {"12d", "12n"}
@@ -259,7 +257,6 @@ def test_prioriza_carga_regular_quando_a_cobertura_minima_esta_satisfeita():
     sol = resolver(problema(
         [prof("e1", c24=0, c12=2)],
         [setor(dia=(0, 0), noite=(0, 0))],
-        dias=4,
     ))
     assert len(sol.alocacoes) == 2
     assert all(alocacao.opcao in {"12d", "12n"} and not alocacao.extra for alocacao in sol.alocacoes)
@@ -272,11 +269,10 @@ def test_informa_carga_regular_pendente_quando_disponibilidade_impede_completa_l
             "e1",
             c24=0,
             c12=2,
-            dias_bloqueados=[2, 3],
+            dias_bloqueados=list(range(2, DIAS + 1)),
             turnos_bloqueados=[{"dia": 1, "turno": "noturno"}],
         )],
         [setor(dia=(0, 0), noite=(0, 0))],
-        dias=3,
     ))
     assert [(alocacao.dia, alocacao.opcao) for alocacao in sol.alocacoes] == [(1, "12d")]
     assert sol.estatisticas.cargas[0].faltam_12h == 1

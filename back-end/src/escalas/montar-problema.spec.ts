@@ -259,7 +259,7 @@ describe('setor fixo do profissional', () => {
     });
     const doS2 = avisos.filter((aviso) => aviso.setorId === 's2' && aviso.motivo.includes('enfermeiros'));
     expect(doS2.length).toBeGreaterThan(0);
-    expect(doS2[0].motivo).toContain('há 1 ativo(s)');
+    expect(doS2[0].motivo).toContain('há 1 profissional(is) ativo(s) elegível(is)');
   });
 
   it('a validação prévia exige ao menos um profissional ativo com setor', () => {

@@ -39,7 +39,7 @@ describe("Formulário de profissional", () => {
         expect(screen.getByText("Escolha o tipo de formação.")).toBeTruthy();
         fireEvent.click(screen.getByRole("button", { name: /Enfermeiro/ }));
         expect(sector.disabled).toBe(false);
-        expect(screen.queryByRole("combobox", { name: /Sub-setor/ })).toBeNull();
+        expect(screen.queryByRole("combobox", { name: /Subsetor/ })).toBeNull();
         fireEvent.click(screen.getByRole("button", { name: "Salvar" }));
         expect(screen.getByText("Selecione um setor.")).toBeTruthy();
         fireEvent.change(sector, { target: { value: "s1" } });
@@ -53,7 +53,7 @@ describe("Formulário de profissional", () => {
         await screen.findByRole("option", { name: "UTI" });
         fireEvent.click(screen.getByRole("button", { name: /Técnico/ }));
         const sector = screen.getByRole("combobox", { name: /Setor fixo/ });
-        const sub = screen.getByRole("combobox", { name: /Sub-setor/ }) as HTMLSelectElement;
+        const sub = screen.getByRole("combobox", { name: /Subsetor/ }) as HTMLSelectElement;
         expect(sub.disabled).toBe(true);
         fireEvent.change(sector, { target: { value: "s1" } });
         expect(within(sub).getByRole("option", { name: "Adulto" })).toBeTruthy();
@@ -62,12 +62,12 @@ describe("Formulário de profissional", () => {
         fireEvent.change(sector, { target: { value: "s2" } });
         expect(sub.value).toBe("");
         expect(sub.disabled).toBe(true);
-        expect(screen.getByText("Este setor não tem sub-setores")).toBeTruthy();
+        expect(screen.getByText("Este setor não tem subsetores")).toBeTruthy();
         fireEvent.change(sector, { target: { value: "s3" } });
         expect(within(sub).getByRole("option", { name: "Infantil" })).toBeTruthy();
         fireEvent.change(sub, { target: { value: "sub3" } });
         fireEvent.click(screen.getByRole("button", { name: /Enfermeiro/ }));
-        expect(screen.queryByRole("combobox", { name: /Sub-setor/ })).toBeNull();
+        expect(screen.queryByRole("combobox", { name: /Subsetor/ })).toBeNull();
         expect((sector as HTMLSelectElement).value).toBe("s3");
         fireEvent.click(screen.getByRole("button", { name: "Salvar" }));
         expect(save).toHaveBeenCalledWith(expect.objectContaining({ formation: "Enfemeiro", sectorId: "s3", subsectorId: null }));
@@ -79,7 +79,7 @@ describe("Formulário de profissional", () => {
         expect(screen.getByLabelText(/^Nome:/)).toBeTruthy();
         expect(screen.getByLabelText(/^E-mail:/)).toBeTruthy();
         await screen.findByRole("option", { name: "Adulto" });
-        const sub = screen.getByRole("combobox", { name: /Sub-setor/ }) as HTMLSelectElement;
+        const sub = screen.getByRole("combobox", { name: /Subsetor/ }) as HTMLSelectElement;
         expect(sub.value).toBe("sub1");
         fireEvent.change(sub, { target: { value: "" } });
         fireEvent.click(screen.getByRole("button", { name: "Salvar" }));
@@ -92,7 +92,7 @@ describe("Formulário de profissional", () => {
         await screen.findByRole("option", { name: "UTI" });
         fireEvent.click(screen.getByRole("button", { name: /Técnico/ }));
         fireEvent.change(screen.getByRole("combobox", { name: /Setor fixo/ }), { target: { value: "s1" } });
-        fireEvent.change(screen.getByRole("combobox", { name: /Sub-setor/ }), { target: { value: "sub1" } });
+        fireEvent.change(screen.getByRole("combobox", { name: /Subsetor/ }), { target: { value: "sub1" } });
         fireEvent.click(screen.getByRole("button", { name: "Salvar" }));
         expect(save).toHaveBeenCalledWith(expect.objectContaining({ formation: "Técnico", sectorId: "s1", subsectorId: "sub1" }));
     });

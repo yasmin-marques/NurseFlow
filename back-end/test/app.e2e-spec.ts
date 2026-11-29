@@ -22,6 +22,7 @@ describe('NurseFlow API (e2e)', () => {
   let tokenCoordenacao: string;
   let tokenEnfermeiro: string;
   let setorId: string;
+  let setorInativoId: string;
   let tokensRecuperacao: Record<string, string>;
   let plantoesFuturos: { plantaoId: string; data: Date; setor: string }[];
 

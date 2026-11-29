@@ -151,34 +151,35 @@ describe("seed de demonstração (e2e)", () => {
     const porNome = new Map(setores.map((s) => [s.nome, s]));
 
     // Setor com subsetores: mínimo de enfermeiros no setor; técnicos por subsetor (derivado = soma, mesma demanda de antes).
-    const uti = porNome.get("UTI")!;
-    expect(uti).toMatchObject({ possuiSubsetores: true, plantao24h: { enfermeiros: 2, tecnicos: 3 } });
-    const subsDaUti = subsetores.filter((s) => String(s.setorId) === String(uti._id));
-    expect(subsDaUti.map((s) => [s.nome, s.plantao24h.tecnicos]).sort()).toEqual([
-      ["UTI Adulto", 2],
-      ["UTI Intermediária", 1],
+    const internamento = porNome.get("Internamento")!;
+    expect(internamento).toMatchObject({ possuiSubsetores: true, plantao24h: { enfermeiros: 1, tecnicos: 6 } });
+    const subsDoInternamento = subsetores.filter((s) => String(s.setorId) === String(internamento._id));
+    expect(subsDoInternamento.map((s) => [s.nome, s.plantao24h.tecnicos]).sort()).toEqual([
+      ["Setor A", 3],
+      ["Setor B", 3],
     ]);
-    // Setores sem subsetores: os dois mínimos no setor.
-    expect(porNome.get("Emergência")).toMatchObject({ possuiSubsetores: false, plantao24h: { enfermeiros: 2, tecnicos: 3 } });
-    expect(porNome.get("Clínica Médica")).toMatchObject({ possuiSubsetores: false, plantao24h: { enfermeiros: 1, tecnicos: 2 } });
+    // Setor sem subsetores: os dois mínimos no setor.
+    expect(porNome.get("Emergência")).toMatchObject({ possuiSubsetores: false, plantao24h: { enfermeiros: 1, tecnicos: 3 } });
+    expect(setores).toHaveLength(2);
     expect(subsetores).toHaveLength(2);
 
     // Todos os profissionais têm setor; subsetor só para técnicos de setor com subsetores, sempre do próprio setor.
     const subPorId = new Map(subsetores.map((s) => [String(s._id), s]));
     expect(profs.every((p) => p.setorId && porNome.size && [...porNome.values()].some((s) => String(s._id) === String(p.setorId)))).toBe(true);
     for (const p of profs) {
-      const doUti = String(p.setorId) === String(uti._id);
-      if (p.formacao === "tecnico" && doUti) {
-        expect(subPorId.get(String(p.subsetorId))?.setorId).toEqual(uti._id);
+      const doInternamento = String(p.setorId) === String(internamento._id);
+      if (p.formacao === "tecnico" && doInternamento) {
+        expect(subPorId.get(String(p.subsetorId))?.setorId).toEqual(internamento._id);
       } else {
         expect(p.subsetorId).toBeNull();
       }
     }
-    // Os técnicos do UTI se repartem proporcionalmente ao mínimo de cada subsetor (2:1).
-    const tecnicosUti = profs.filter((p) => p.formacao === "tecnico" && String(p.setorId) === String(uti._id));
-    const contagem = (nome: string) => tecnicosUti.filter((p) => subPorId.get(String(p.subsetorId))?.nome === nome).length;
-    expect(contagem("UTI Adulto") + contagem("UTI Intermediária")).toBe(tecnicosUti.length);
-    expect(contagem("UTI Adulto")).toBeGreaterThan(contagem("UTI Intermediária"));
+    // Os técnicos do Internamento se repartem igualmente entre os subsetores (mínimos 3:3).
+    const tecnicos = profs.filter((p) => p.formacao === "tecnico" && String(p.setorId) === String(internamento._id));
+    const contagem = (nome: string) => tecnicos.filter((p) => subPorId.get(String(p.subsetorId))?.nome === nome).length;
+    expect(contagem("Setor A") + contagem("Setor B")).toBe(tecnicos.length);
+    expect(Math.abs(contagem("Setor A") - contagem("Setor B"))).toBeLessThanOrEqual(1);
+    expect(contagem("Setor A")).toBeGreaterThan(0);
   });
 
   it("o diagnóstico de vínculos não encontra pendências na demo", async () => {
