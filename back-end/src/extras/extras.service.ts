@@ -50,7 +50,7 @@ import {
 } from '../escalas/schemas';
 import { Configuracao, ConfiguracaoSchema } from '../configuracoes/configuracao.schema';
 import { Usuario, UsuarioSchema } from '../usuarios/schemas/usuario.schema';
-import { ListarExtrasDto } from './dto/listar-extras.dto';
+import { ListarCoberturaExtraDto, ListarExtrasDto } from './dto';
 import { calcularBloqueiosDoProfissional, type RestricaoEntrada } from '../escalas/montar-problema';
 import { calcularPendenciasCobertura, resumirCobertura, type AlocacaoPlantaoValidacao } from '../escalas/regras-plantao';
 import { utcDate } from '../common/utils/date';
@@ -203,6 +203,52 @@ export class ExtrasService {
     await this.extraModel.createIndexes();
     await this.auditoriaModel.createIndexes();
     await this.plantaoProfissionalModel.createIndexes();
+  }
+
+  async listarCobertura(dto: ListarCoberturaExtraDto): Promise<{ itens: Array<Record<string, unknown>> }> {
+    validarDataCivil(dto.data);
+    const setorId = this.normalizarId(dto.setorId, 'Setor')!;
+    const [ano, mes] = dto.data.split('-').map(Number);
+    const horarioInicio = dto.opcao === ExtraOpcao.DOZE_NOITE ? '19:00' : '07:00';
+    const horarioFim = dto.opcao === ExtraOpcao.DOZE_DIA ? '19:00' : '07:00';
+    const duracaoHoras = dto.opcao === ExtraOpcao.VINTE_QUATRO_HORAS ? 24 : 12;
+
+    const escala = await this.escalaModel.findOne({
+      ano,
+      mes,
+      status: { $in: [StatusEscala.PUBLICADA, StatusEscala.FINALIZADA] },
+      versaoPublicada: { $gte: 1 },
+    }).lean().exec();
+    if (!escala) return { itens: [] };
+
+    const versao = await this.versaoEscalaModel.findOne({ escalaId: escala._id })
+      .sort({ numero: -1 })
+      .lean()
+      .exec();
+    const snapshot = versao?.snapshot as { plantoes?: Array<Record<string, unknown>>; profissionaisRelacionados?: Array<Record<string, unknown>> } | undefined;
+    if (!snapshot?.plantoes || !snapshot.profissionaisRelacionados) return { itens: [] };
+
+    const plantaoIds = new Set(snapshot.plantoes.filter((plantao) =>
+      String(plantao.setorId) === String(setorId) &&
+      String(plantao.tipo) === TipoPlantao.REGULAR &&
+      String(plantao.horarioInicio) === horarioInicio &&
+      String(plantao.horarioFim) === horarioFim &&
+      Number(plantao.duracaoHoras) === duracaoHoras &&
+      new Date(String(plantao.data)).toISOString().slice(0, 10) === dto.data,
+    ).map((plantao) => String(plantao._id)));
+    const profissionalIds = [...new Set(snapshot.profissionaisRelacionados
+      .filter((vinculo) => plantaoIds.has(String(vinculo.plantaoId)) && String(vinculo.funcao) === dto.funcao)
+      .map((vinculo) => String(vinculo.profissionalId)))];
+    if (profissionalIds.length === 0) return { itens: [] };
+
+    const profissionais = await this.profissionalModel.find({ _id: { $in: profissionalIds.map((id) => new Types.ObjectId(id)) } }, { coren: 1, formacao: 1, tipoVinculo: 1, usuarioId: 1 }).lean().exec();
+    const usuarios = await this.usuarioModel.find({ _id: { $in: profissionais.map((item) => item.usuarioId) } }, { nome: 1 }).lean().exec();
+    const nomes = new Map(usuarios.map((item) => [String(item._id), item.nome]));
+    return {
+      itens: profissionais
+        .map((item) => ({ id: String(item._id), nome: nomes.get(String(item.usuarioId)) ?? '', coren: item.coren, formacao: item.formacao, tipoVinculo: item.tipoVinculo }))
+        .sort((a, b) => String(a.nome).localeCompare(String(b.nome), 'pt-BR')),
+    };
   }
 
   normalizarId(valor: Types.ObjectId | string | null | undefined, campo = 'ID'): Types.ObjectId | null {
@@ -443,6 +489,7 @@ export class ExtrasService {
       .exec();
 
     let vinculoId: Types.ObjectId | null = null;
+    let profissionalCobertoId: Types.ObjectId | null = null;
     const motivoNorm = String(extra.motivo ?? '').trim().toLowerCase();
     const eCoberturaDeAfastamento = ['ferias', 'ausencia', 'atestado'].includes(motivoNorm);
 
@@ -481,6 +528,7 @@ export class ExtrasService {
           );
           plantao = plantaoRegular;
           vinculoId = vinculoCoberto._id;
+          profissionalCobertoId = extra.cobertoId;
         }
       }
     }
@@ -540,6 +588,9 @@ export class ExtrasService {
       },
       session,
     );
+    if (profissionalCobertoId) {
+      await this.notificacoesEscala?.registrarExtraCobertura(escala, profissionalCobertoId, extra, session);
+    }
 
     await this.escalaModel.updateOne(
       { _id: escala._id },
@@ -1125,7 +1176,19 @@ export class ExtrasService {
     });
 
     return await executarTransacao(this.connection, async (session) => {
-      if (!escalaId) {
+      let escalaPublicada = false;
+      if (options?.validar) {
+        const [ano, mes] = dto.data.split('-').map(Number);
+        const escalaDoPeriodo = await this.escalaModel
+          .findOne({ ano, mes, status: StatusEscala.PUBLICADA, versaoPublicada: { $gte: 1 } })
+          .session(session)
+          .exec();
+        if (!escalaDoPeriodo) {
+          throw new ConflictException('Só é possível cadastrar extras depois que a escala do mês for publicada.');
+        }
+        escalaId = escalaDoPeriodo._id;
+        escalaPublicada = true;
+      } else if (!escalaId) {
         const [ano, mes] = dto.data.split('-').map(Number);
         const escalaDoPeriodo = await this.escalaModel
           .findOne({ ano, mes, status: { $in: [StatusEscala.RASCUNHO, StatusEscala.EM_REVISAO] } })
@@ -1148,7 +1211,7 @@ export class ExtrasService {
           { data: dto.data, opcao: dto.opcao },
           session,
         );
-        if (escalaId) {
+        if (escalaId && !escalaPublicada) {
           const escala = (await this.escalaModel.findById(escalaId).session(session).exec()) as (Escala & { _id: Types.ObjectId }) | null;
           if (!escala) throw new NotFoundException('Escala informada não foi encontrada.');
           await this.executarConciliacao(extra, escala, criadoPor, session);

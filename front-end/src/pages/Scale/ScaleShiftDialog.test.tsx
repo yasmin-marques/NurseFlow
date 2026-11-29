@@ -213,9 +213,9 @@ describe('ScaleShiftDialog day team', () => {
   it('lists every professional of the sector for the day with their own shift', () => {
     const members = seedDayMembers([led, night], [], 'sector-1', '2026-06-08')
     expect(members).toEqual([
-      { id: 'nurse-1', option: '12d', leader: true },
-      { id: 'tech-1', option: '12d', leader: false },
-      { id: 'nurse-2', option: '12n', leader: true },
+      { id: 'nurse-1', option: '12d', leader: true, plantaoId: 'shift-1' },
+      { id: 'tech-1', option: '12d', leader: false, plantaoId: 'shift-1' },
+      { id: 'nurse-2', option: '12n', leader: true, plantaoId: 'shift-2' },
     ])
   })
 
@@ -235,6 +235,17 @@ describe('ScaleShiftDialog day team', () => {
       ['12d', 'shift-1'],
     ])
     expect(changes[1].equipe).toEqual([{ profissionalId: 'nurse-1', funcao: 'enfermeiro', lideranca: true }])
+  })
+
+  it('keeps a replacement attached to the original shift', () => {
+    const members = seedDayMembers([led, night], [], 'sector-1', '2026-06-08')
+      .filter((member) => member.id !== 'tech-1')
+      .concat({ id: 'tech-9', option: '12d', leader: false, plantaoId: 'shift-1' })
+    const changes = buildShiftChanges({ ...base, members })
+
+    expect(changes).toHaveLength(1)
+    expect(changes[0]).toMatchObject({ plantaoId: 'shift-1', opcao: '12d' })
+    expect(changes[0].equipe.map((member) => member.profissionalId)).toEqual(['nurse-1', 'tech-9'])
   })
 
   it('flags existing shifts that would be left without professionals', () => {

@@ -315,6 +315,9 @@ export function ExtrasPage() {
     );
     return faltantes || scale.resumo.vagasDescobertas || 0;
   }, [scales]);
+  const publishedScaleAvailable = scales.some((item) =>
+    item.escala?.status === "publicada" && (item.escala.versaoPublicada ?? 0) > 0,
+  );
 
   const changeMonth = (offset: number) => {
     const next = new Date(Date.UTC(year, month - 1 + offset, 1));
@@ -399,8 +402,10 @@ export function ExtrasPage() {
           </button>
           <button
             type="button"
-            onClick={() => setDrawer("create")}
-            className="order-3 inline-flex h-11 items-center gap-2 rounded-xl bg-primary px-4 text-sm font-semibold text-white hover:brightness-95"
+            onClick={() => publishedScaleAvailable && setDrawer("create")}
+            disabled={!publishedScaleAvailable}
+            title={!publishedScaleAvailable ? "Publique a escala deste mês antes de cadastrar extras." : undefined}
+            className="order-3 inline-flex h-11 items-center gap-2 rounded-xl bg-primary px-4 text-sm font-semibold text-white hover:brightness-95 disabled:cursor-not-allowed disabled:opacity-50"
           >
             <Plus className="size-4" strokeWidth={2.5} />
             Registrar extra
@@ -608,6 +613,9 @@ export function ExtrasPage() {
         <ExtraFormDrawer
           sectors={sectors}
           professionals={professionals}
+          year={year}
+          month={month}
+          publishedScaleAvailable={publishedScaleAvailable}
           extra={drawer === "edit" ? selected : null}
           onClose={() => {
             setDrawer(null);

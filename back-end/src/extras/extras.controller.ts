@@ -28,6 +28,7 @@ import {
   CancelarExtraHttpDto,
   ConciliarExtraHttpDto,
   CriarExtraHttpDto,
+  ListarCoberturaExtraDto,
   ListarExtrasDto,
   ResumoExtrasDto,
 } from './dto';
@@ -51,6 +52,14 @@ export class ExtrasController {
   @ApiOkResponse({ description: 'Indicadores mensais consolidados.' })
   resumo(@Query() query: ResumoExtrasDto) {
     return this.extrasService.resumo(query.ano, query.mes);
+  }
+
+  @Get('cobertura')
+  @Perfis(Perfil.COORDENACAO)
+  @ApiOperation({ summary: 'Lista profissionais da escala publicada que podem ser cobertos no dia e turno' })
+  @ApiOkResponse({ description: 'Profissionais escalados no slot informado.' })
+  listarCobertura(@Query() query: ListarCoberturaExtraDto) {
+    return this.extrasService.listarCobertura(query);
   }
 
   @Get(':id')

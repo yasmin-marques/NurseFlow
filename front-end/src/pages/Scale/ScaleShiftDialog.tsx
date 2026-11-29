@@ -246,7 +246,16 @@ export function ScaleShiftDialog({ scale, dayShifts, focusSectorId, initialDate,
       return
     }
     invalidate()
-    setMembers((current) => [...current, { id: professional.id, option: addProfessionalOption, leader: false }])
+    const targetShift = sectorShifts.find((shift) => {
+      if (addProfessionalOption === '24h') return shift.duracaoHoras === 24
+      return shift.duracaoHoras === 12 && (addProfessionalOption === '12d' ? shift.horarioInicio === '07:00' : shift.horarioInicio === '19:00')
+    })
+    setMembers((current) => [...current, {
+      id: professional.id,
+      option: addProfessionalOption,
+      leader: false,
+      ...(targetShift ? { plantaoId: targetShift.id } : {}),
+    }])
     setProfessionalToAddId('')
     setProfessionalSearch('')
     setAddProfessionalError('')

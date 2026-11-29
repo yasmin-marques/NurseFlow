@@ -23,7 +23,7 @@ describe('ExtrasPage', () => {
       calls.push(url)
       if (url.includes('/setores')) return resposta([])
       if (url.includes('/extras/resumo')) return resposta(summary)
-      if (url.includes('/escalas')) return resposta([{ pendencias: [{ faltam: 2 }], resumo: { vagasDescobertas: 1 }, plantoes: [] }])
+      if (url.includes('/escalas')) return resposta([{ escala: { status: 'publicada', versaoPublicada: 1 }, pendencias: [{ faltam: 2 }], resumo: { vagasDescobertas: 1 }, plantoes: [] }])
       return resposta(page)
     }))
 
@@ -45,7 +45,7 @@ describe('ExtrasPage', () => {
       if (url.includes('/setores')) return resposta([])
       if (fail && url.includes('/extras?')) return resposta({ message: 'Servidor indisponível' }, 503)
       if (url.includes('/extras/resumo')) return resposta(summary)
-      if (url.includes('/escalas')) return resposta([])
+      if (url.includes('/escalas')) return resposta([{ escala: { status: 'publicada', versaoPublicada: 1 }, pendencias: [], resumo: { vagasDescobertas: 0 }, plantoes: [] }])
       return resposta({ itens: [], total: 0, pagina: 1, limite: 12, totalPaginas: 0 })
     }))
 
@@ -62,7 +62,7 @@ describe('ExtrasPage', () => {
       if (url.includes('/setores')) return resposta([])
       if (url.includes('/profissionais')) return resposta({ data: [], meta: { totalPages: 1 } })
       if (url.includes('/extras/resumo')) return resposta(summary)
-      if (url.includes('/escalas')) return resposta([])
+      if (url.includes('/escalas')) return resposta([{ escala: { status: 'publicada', versaoPublicada: 1 }, pendencias: [], resumo: { vagasDescobertas: 0 }, plantoes: [] }])
       return resposta({ itens: [], total: 0, pagina: 1, limite: 12, totalPaginas: 0 })
     }))
 

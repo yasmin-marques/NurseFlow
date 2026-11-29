@@ -44,6 +44,7 @@ export interface DayMember {
   id: string
   option: ShiftOption
   leader: boolean
+  plantaoId?: string
 }
 
 /** Equipe do setor no dia: cada profissional com o plantão em que está. Alterações ainda não salvas têm prioridade. */
@@ -54,14 +55,14 @@ export function seedDayMembers(
   date: string,
 ): DayMember[] {
   const members = new Map<string, DayMember>()
-  const add = (id: string, option: ShiftOption, leader: boolean) => {
-    if (!members.has(id)) members.set(id, { id, option, leader })
+  const add = (id: string, option: ShiftOption, leader: boolean, plantaoId?: string) => {
+    if (!members.has(id)) members.set(id, { id, option, leader, ...(plantaoId ? { plantaoId } : {}) })
   }
   for (const shift of sectorShifts) {
     const option = optionForShift(shift)
     const change = staged.find((item) => item.plantaoId === shift.id)
-    if (change) change.equipe.forEach((person) => add(person.profissionalId, option, person.lideranca === true))
-    else shift.profissionais.forEach((person) => add(person.id, option, person.lideranca))
+    if (change) change.equipe.forEach((person) => add(person.profissionalId, option, person.lideranca === true, shift.id))
+    else shift.profissionais.forEach((person) => add(person.id, option, person.lideranca, shift.id))
   }
   for (const change of staged) {
     if (change.plantaoId || change.setorId !== sectorId || change.data !== date) continue
@@ -76,7 +77,7 @@ const sameTeam = (members: readonly DayMember[], shift: ScheduledShift) =>
 
 /** Plantões existentes do setor que ficariam sem nenhum profissional (a API não remove plantões). */
 export function emptiedShifts(sectorShifts: readonly ScheduledShift[], members: readonly DayMember[]): ScheduledShift[] {
-  return sectorShifts.filter((shift) => !members.some((member) => member.option === optionForShift(shift)))
+  return sectorShifts.filter((shift) => !members.some((member) => member.plantaoId === shift.id || (!member.plantaoId && member.option === optionForShift(shift))))
 }
 
 /** Um ajuste por plantão alterado ou novo; plantões existentes sem mudança não geram alteração. */
@@ -88,10 +89,11 @@ export function buildShiftChanges(input: {
   formationOf: (id: string) => 'enfermeiro' | 'tecnico'
 }): ShiftBatchChange[] {
   const changes: ShiftBatchChange[] = []
+  const shifts = input.sectorShifts.map((shift) => ({ shift, option: optionForShift(shift) }))
   for (const choice of SHIFT_CHOICES) {
-    const team = input.members.filter((member) => member.option === choice.value)
+    const existing = shifts.find((item) => item.option === choice.value)?.shift
+    const team = input.members.filter((member) => member.plantaoId === existing?.id || (!member.plantaoId && member.option === choice.value))
     if (team.length === 0) continue
-    const existing = input.sectorShifts.find((shift) => optionForShift(shift) === choice.value)
     if (existing && sameTeam(team, existing)) continue
     changes.push({
       setorId: input.sectorId,

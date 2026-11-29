@@ -15,6 +15,8 @@ export type ExtraPerson = {
   formacao?: 'enfermeiro' | 'tecnico'
 }
 
+export type ExtraCoveragePerson = ExtraPerson & { id: string; nome: string }
+
 export type ScheduledExtra = {
   id: string
   data: string
@@ -101,6 +103,11 @@ export function listarExtras(filters: ExtrasFilters) {
 
 export function obterResumoExtras(ano: number, mes: number) {
   return extrasApi<ExtrasSummary>(`/extras/resumo?ano=${ano}&mes=${mes}`)
+}
+
+export function listarCoberturaExtra(input: { data: string; setorId: string; funcao: 'enfermeiro' | 'tecnico'; opcao: ExtraOption }) {
+  const query = new URLSearchParams(input)
+  return extrasApi<{ itens: ExtraCoveragePerson[] }>(`/extras/cobertura?${query}`)
 }
 
 export function obterExtra(id: string) {
