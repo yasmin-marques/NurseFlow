@@ -67,13 +67,14 @@ describe("Migrations", () => {
   });
 
   it("há migrations nomeadas com timestamp", () => {
-    expect(listarMigrations()).toHaveLength(16);
+    expect(listarMigrations()).toHaveLength(17);
     expect(listarMigrations()).toContain("20261101000009-restricoes-campos-estruturados.js");
     expect(listarMigrations()).toContain("20261101000010-trocas.js");
     expect(listarMigrations()).toContain("20261119000011-profissionais-setor-fixo.js");
     expect(listarMigrations()).toContain("20261119000012-setores-minimo-plantao-24h.js");
     expect(listarMigrations()).toContain("20261120000013-google-agenda.js");
     expect(listarMigrations()).toContain("20261121000014-subsetores-vinculo-profissionais.js");
+    expect(listarMigrations()).toContain("20261122000015-escalas-exclusao-recriacao.js");
   });
 
   it('up: consolida os quantitativos antigos no mínimo por plantão de 24h', async () => {

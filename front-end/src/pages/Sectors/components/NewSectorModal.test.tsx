@@ -5,6 +5,7 @@ import { validateSectorForm } from '../sectorForm'
 import type { Sector } from '../types'
 
 const submit = () => fireEvent.submit(screen.getByRole('button', { name: /Cadastrar setor|Salvar alterações/ }).closest('form')!)
+const subsectorSwitch = () => screen.getByRole('switch', { name: 'Possui subsetores?' }) as HTMLButtonElement
 const name = (value: string) => fireEvent.change(screen.getByPlaceholderText('Ex.: Setor C'), { target: { value } })
 
 describe('NewSectorModal', () => {
@@ -29,12 +30,15 @@ describe('NewSectorModal', () => {
     expect(screen.getByRole('group', { name: 'técnicos por plantão de 24 horas' })).toBeTruthy()
     expect(screen.queryByRole('region', { name: 'Subsetores' })).toBeNull()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Sim' }))
+    expect(subsectorSwitch().getAttribute('aria-checked')).toBe('false')
+    fireEvent.click(subsectorSwitch())
+    expect(subsectorSwitch().getAttribute('aria-checked')).toBe('true')
     expect(screen.queryByRole('group', { name: 'técnicos por plantão de 24 horas' })).toBeNull()
     expect(screen.getByRole('region', { name: 'Subsetores' })).toBeTruthy()
     expect(screen.getByLabelText('Nome do subsetor 1')).toBeTruthy()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Não' }))
+    fireEvent.click(subsectorSwitch())
+    expect(screen.queryByRole('region', { name: 'Subsetores' })).toBeNull()
     expect(screen.getByRole('group', { name: 'técnicos por plantão de 24 horas' })).toBeTruthy()
   })
 
@@ -42,7 +46,7 @@ describe('NewSectorModal', () => {
     const onSave = vi.fn()
     render(<NewSectorModal onClose={vi.fn()} onSave={onSave} />)
     name('UTI')
-    fireEvent.click(screen.getByRole('button', { name: 'Sim' }))
+    fireEvent.click(subsectorSwitch())
     fireEvent.change(screen.getByLabelText('Nome do subsetor 1'), { target: { value: 'UTI Adulto' } })
     fireEvent.click(screen.getByRole('button', { name: 'Aumentar técnicos do subsetor 1' }))
     fireEvent.click(screen.getByRole('button', { name: 'Adicionar subsetor' }))
@@ -67,7 +71,7 @@ describe('NewSectorModal', () => {
     const onSave = vi.fn()
     render(<NewSectorModal onClose={vi.fn()} onSave={onSave} />)
     name('UTI')
-    fireEvent.click(screen.getByRole('button', { name: 'Sim' }))
+    fireEvent.click(subsectorSwitch())
     fireEvent.click(screen.getByRole('button', { name: 'Remover subsetor 1' }))
     submit()
     expect((await screen.findByRole('alert')).textContent).toMatch(/pelo menos um subsetor/)
@@ -95,7 +99,8 @@ describe('NewSectorModal', () => {
     render(<NewSectorModal sector={sector} onClose={vi.fn()} onSaveEdit={onSaveEdit} />)
     expect((screen.getByPlaceholderText('Ex.: Setor C') as HTMLInputElement).value).toBe('UTI')
     expect((screen.getByLabelText('Nome do subsetor 1') as HTMLInputElement).value).toBe('UTI Adulto')
-    expect((screen.getByRole('button', { name: 'Não' }) as HTMLButtonElement).disabled).toBe(true)
+    expect(subsectorSwitch().getAttribute('aria-checked')).toBe('true')
+    expect(subsectorSwitch().disabled).toBe(true)
 
     fireEvent.click(screen.getByRole('button', { name: 'Remover subsetor UTI Neo' }))
     expect(screen.getByText(/será inativado ao salvar/)).toBeTruthy()

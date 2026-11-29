@@ -45,6 +45,7 @@ describe("Restrições e Configurações (e2e)", () => {
     await aplicarMigrations(banco.uri);
     process.env.MONGODB_URI = banco.uri;
     process.env.JWT_SECRET = "segredo-de-teste-com-mais-de-16-caracteres";
+    // A senha inicial dos profissionais vem do ambiente; o cadastro não aceita senha no corpo.
     process.env.PROFISSIONAL_SENHA_PADRAO = SENHA;
 
     const { AppModule } = await import("../src/app.module.js");
