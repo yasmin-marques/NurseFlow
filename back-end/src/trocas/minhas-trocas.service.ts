@@ -13,21 +13,10 @@ import { Setor } from '../setores/schemas/setor.schema';
 import type { UsuarioAutenticado } from '../common/auth/usuario-autenticado';
 import { CriarMinhaTrocaDto, ListarMinhasTrocasDto } from './dto/minhas-trocas.dto';
 import { TrocasService } from './trocas.service';
-import { calcularBloqueiosDoProfissional } from '../escalas/montar-problema';
-import { chaveCompatibilidade } from './compatibilidade-troca';
 
 type ShiftSnapshot = Plantao & { _id: Types.ObjectId };
 type LinkSnapshot = PlantaoProfissional & { _id: Types.ObjectId };
 type PublicSnapshot = { plantoes: ShiftSnapshot[]; profissionaisRelacionados: LinkSnapshot[] };
-// Mínimo 0: não excluir plantões próximos. A janela limita apenas o horizonte máximo.
-const JANELA_TROCA_MIN_DIAS_BRUTA = Number(process.env.TROCA_JANELA_MIN_DIAS ?? 0);
-const JANELA_TROCA_MAX_DIAS_BRUTA = Number(process.env.TROCA_JANELA_MAX_DIAS ?? 60);
-const LIMITE_CANDIDATOS_TROCA_BRUTO = Number(process.env.TROCA_LIMITE_CANDIDATOS ?? 10);
-const JANELA_TROCA_MIN_DIAS = Number.isFinite(JANELA_TROCA_MIN_DIAS_BRUTA) && JANELA_TROCA_MIN_DIAS_BRUTA >= 0
-  ? JANELA_TROCA_MIN_DIAS_BRUTA
-  : 0;
-const JANELA_TROCA_MAX_DIAS = Number.isFinite(JANELA_TROCA_MAX_DIAS_BRUTA) ? JANELA_TROCA_MAX_DIAS_BRUTA : 60;
-const LIMITE_CANDIDATOS_TROCA = Number.isFinite(LIMITE_CANDIDATOS_TROCA_BRUTO) ? LIMITE_CANDIDATOS_TROCA_BRUTO : 10;
 
 @Injectable()
 export class MinhasTrocasService {
@@ -110,12 +99,11 @@ export class MinhasTrocasService {
     const contexto = await this.regras.prepararContextoValidacaoCandidatos(String(meu.escala._id));
     const cadastroAtual = contexto.profissionaisPorId.get(String(profissional._id));
     if (!cadastroAtual) throw new ConflictException('Seu cadastro não foi encontrado na escala. Atualize e tente novamente.');
-    const chave = chaveCompatibilidade(cadastroAtual);
-    if (!chave) throw new UnprocessableEntityException('Defina seu setor fixo antes de solicitar uma troca.');
-    const idsCompativeis = new Set((contexto.profissionaisPorCategoriaSetorSubsetor.get(chave) ?? []).map((p) => String(p._id)));
+    if (!cadastroAtual.setorId) throw new UnprocessableEntityException('Defina seu setor fixo antes de solicitar uma troca.');
+    const idsCompativeis = new Set([...contexto.profissionaisPorId.values()]
+      .filter((p) => String(p.setorId) === String(cadastroAtual.setorId) && p.formacao === cadastroAtual.formacao)
+      .map((p) => String(p._id)));
     const agora = new Date();
-    const inicioJanela = agora.getTime() + JANELA_TROCA_MIN_DIAS * 24 * 60 * 60 * 1000;
-    const fimJanela = agora.getTime() + JANELA_TROCA_MAX_DIAS * 24 * 60 * 60 * 1000;
 
     const candidaturasBase: { v: LinkSnapshot; shift: ShiftSnapshot; escala: typeof meu.escala }[] = [];
     for (const [profissionalId, lista] of contexto.plantoesPorProfissional) {
@@ -140,43 +128,15 @@ export class MinhasTrocasService {
 
     const cacheValidacao = new Map<string, Promise<{ impedimentos: { codigo: string; mensagem: string }[] }>>();
     const candidaturas: Record<string, unknown>[] = [];
-    const limite = Number.isInteger(LIMITE_CANDIDATOS_TROCA) && LIMITE_CANDIDATOS_TROCA > 0 ? LIMITE_CANDIDATOS_TROCA : 10;
 
     for (const { v, shift, escala } of candidaturasBase) {
-      if (candidaturas.length >= limite) break;
       const colega = contexto.profissionaisPorId.get(String(v.profissionalId));
       if (!colega || colega.status !== StatusProfissional.ATIVO) continue;
 
-      // 1. Apenas plantões futuros na janela configurável
+      // Plantões futuros da mesma competência publicada.
       const inicioCandidato = this.inicioPlantao(shift).getTime();
-      if (inicioCandidato < inicioJanela || inicioCandidato > fimJanela) continue;
-
-      // 3. Compatibilidade de turno com as restrições do profissional
-      const ano = contexto.escala.ano;
-      const mes = contexto.escala.mes;
-      const restricoes = contexto.restricoesPorProfissional.get(String(colega._id)) ?? [];
-      const bloqueios = calcularBloqueiosDoProfissional(
-        restricoes.map((r) => ({
-          profissionalId: String(r.profissionalId), tipo: r.tipo, inicio: r.inicio, fim: r.fim,
-          diasSemana: r.diasSemana, diaSemana: r.diaSemana, turno: r.turno,
-        })),
-        ano,
-        mes,
-      );
-      const dia = new Date(shift.data).getUTCDate();
-      if (bloqueios.diasBloqueados.includes(dia)) continue;
-      const turnos = shift.duracaoHoras >= 24
-        ? ['diurno', 'noturno']
-        : [shift.horarioInicio === '07:00' ? 'diurno' : 'noturno'];
-      if (turnos.some((turno) => bloqueios.turnosBloqueados.some((tb) => tb.dia === dia && tb.turno === turno))) continue;
-
-      // 4. O candidato não pode estar escalado no dia do meu plantão,
-      // e eu não posso estar escalado no dia do candidato.
-      const candidatoOcupado = (contexto.plantoesPorProfissional.get(String(colega._id) ?? '') ?? [])
-        .some((item) => new Date(item.plantao.data).toISOString().slice(0, 10) === new Date(meu.plantao.data).toISOString().slice(0, 10));
-      const meuOcupado = (contexto.plantoesPorProfissional.get(String(profissional._id) ?? '') ?? [])
-        .some((item) => new Date(item.plantao.data).toISOString().slice(0, 10) === new Date(shift.data).toISOString().slice(0, 10));
-      if (candidatoOcupado || meuOcupado) continue;
+      if (inicioCandidato <= agora.getTime()) continue;
+      // Restrições e conflitos de descanso são avaliados pela Coordenação.
 
       // 5. Somente os sobreviventes executam as regras pesadas.
       const elegibilidade = await this.regras.validarParEmMemoria(
@@ -185,7 +145,7 @@ export class MinhasTrocasService {
         contexto,
         cacheValidacao,
       );
-      if (elegibilidade.impedimentos.length) continue;
+      if (elegibilidade.impedimentos.some((item) => !/intervalo insuficiente|descanso obrigatório|sobrepostos/i.test(item.mensagem))) continue;
 
       const nomesSetores = new Map([[String(shift.setorId), contexto.setoresPorId.get(String(shift.setorId))?.nome ?? 'Setor']]);
       candidaturas.push({
@@ -231,7 +191,8 @@ export class MinhasTrocasService {
       }], { session });
       id = String(doc._id);
       const validacao = await this.regras.validarNoBanco(doc._id, session, false, undefined, false);
-      if (validacao.impedimentos.length) throw new UnprocessableEntityException({ message: 'A troca não é elegível.', impedimentos: validacao.impedimentos });
+      const bloqueiosPedido = validacao.impedimentos.filter((item) => !/intervalo insuficiente|descanso obrigatório|sobrepostos/i.test(item.mensagem));
+      if (bloqueiosPedido.length) throw new UnprocessableEntityException({ message: 'A troca não é elegível.', impedimentos: bloqueiosPedido });
       await this.registrarEvento(session, usuario, profissional._id, doc._id, dto.operacaoId, 'solicitada', 'nova', StatusTroca.AGUARDANDO_RESPOSTA, { vinculoSolicitanteId: String(a.vinculo._id), vinculoSolicitadoId: String(b.vinculo._id), versaoOficialEsperada: dto.versaoOficialEsperada });
       await this.notificar(session, doc._id, String(destinatario.usuarioId), `solicitacao:${doc._id}`, 'Nova solicitação de troca', 'Você recebeu uma solicitação de troca de plantão.');
       const coordenacoes = await this.administradores.find({}).select('usuarioId').session(session).lean().exec();
@@ -279,7 +240,8 @@ export class MinhasTrocasService {
         const resumoB = troca.resumoOriginal?.vinculoSolicitado;
         if (!this.termosCorrespondem(resumoA, this.resumoVinculo(a.vinculo, a.plantao)) || !this.termosCorrespondem(resumoB, this.resumoVinculo(b.vinculo, b.plantao))) throw new ConflictException('Os termos ou titulares mudaram desde a solicitação. Peça uma nova troca.');
         const validacao = await this.regras.validarNoBanco(troca._id, session, false, undefined, false);
-        if (validacao.impedimentos.length) throw new UnprocessableEntityException({ message: 'A troca não é mais elegível.', impedimentos: validacao.impedimentos });
+        const bloqueiosAceite = validacao.impedimentos.filter((item) => !/intervalo insuficiente|descanso obrigatório|sobrepostos/i.test(item.mensagem));
+        if (bloqueiosAceite.length) throw new UnprocessableEntityException({ message: 'A troca não é mais elegível.', impedimentos: bloqueiosAceite });
         const atualizado = await this.trocas.updateOne({ _id: troca._id, status: StatusTroca.AGUARDANDO_RESPOSTA }, { $set: { status: StatusTroca.AGUARDANDO_COORDENACAO, aceite: { profissionalId: profissional._id, aceitoEm: new Date() } } }, { session });
         if (atualizado.modifiedCount !== 1) throw new ConflictException('A solicitação foi atualizada por outra operação.');
       } else {
