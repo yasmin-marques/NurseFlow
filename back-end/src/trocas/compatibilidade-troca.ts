@@ -1,19 +1,27 @@
 import { Formacao } from '../profissionais/profissionais.enums';
-import type { Profissional } from '../profissionais/schemas/profissional.schema';
+import { Types } from 'mongoose';
 
-type VinculoFixo = Pick<Profissional, 'formacao' | 'setorId' | 'subsetorId'>;
+type Id = Types.ObjectId | string | { _id: Types.ObjectId | string } | null | undefined;
+type VinculoFixo = { formacao: Formacao; setorId?: Id; subsetorId?: Id };
+
+function normalizarId(id: Id): string {
+  if (id == null || id === '') return '';
+  if (typeof id === 'string' || id instanceof Types.ObjectId) return String(id);
+  return String(id._id);
+}
 
 export function chaveCompatibilidade(profissional: VinculoFixo): string | null {
-  if (!profissional.setorId) return null;
-  const subsetor = profissional.formacao === Formacao.TECNICO ? String(profissional.subsetorId ?? '') : '';
-  return `${profissional.formacao}|${String(profissional.setorId)}|${subsetor}`;
+  const setor = normalizarId(profissional.setorId);
+  if (!setor) return null;
+  const subsetor = profissional.formacao === Formacao.TECNICO ? normalizarId(profissional.subsetorId) : '';
+  return `${profissional.formacao}|${setor}|${subsetor}`;
 }
 
 export function impedimentoCompatibilidade(a: VinculoFixo, b: VinculoFixo): { codigo: string; mensagem: string } | null {
   if (a.formacao !== b.formacao) {
     return { codigo: 'CATEGORIA_DIFERENTE', mensagem: 'Só é possível trocar com profissionais da mesma formação.' };
   }
-  if (!a.setorId || !b.setorId) {
+  if (!normalizarId(a.setorId) || !normalizarId(b.setorId)) {
     return { codigo: 'SETOR_AUSENTE', mensagem: 'Os dois profissionais precisam ter setor fixo cadastrado.' };
   }
   if (chaveCompatibilidade(a) !== chaveCompatibilidade(b)) {
