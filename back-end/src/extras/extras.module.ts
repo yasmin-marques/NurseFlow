@@ -18,9 +18,11 @@ import {
 import { Configuracao, ConfiguracaoSchema } from '../configuracoes/configuracao.schema';
 import { Usuario, UsuarioSchema } from '../usuarios/schemas/usuario.schema';
 import { ExtrasController } from './extras.controller';
+import { NotificacoesModule } from '../notificacoes/notificacoes.module';
 
 @Module({
   imports: [
+    NotificacoesModule,
     MongooseModule.forFeature([
       { name: ExtraProgramado.name, schema: ExtraProgramadoSchema },
       { name: AuditoriaExtra.name, schema: AuditoriaExtraSchema },

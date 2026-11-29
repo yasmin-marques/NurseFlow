@@ -65,7 +65,6 @@ export type ExtraUpdate = Partial<ExtraInput> & { revisaoEsperada: number }
 
 export type ExtraCancellation = {
   revisaoEsperada: number
-  justificativa: string
 }
 
 export type ExtrasFilters = {
@@ -118,6 +117,13 @@ export function editarExtra(id: string, input: ExtraUpdate) {
 
 export function cancelarExtra(id: string, input: ExtraCancellation) {
   return extrasApi<ScheduledExtra>(`/extras/${id}/cancelar`, { method: 'POST', body: JSON.stringify(input) })
+}
+
+export function conciliarExtra(id: string, escalaId?: string) {
+  return extrasApi<ScheduledExtra>(`/extras/${id}/conciliar`, {
+    method: 'POST',
+    body: JSON.stringify(escalaId ? { escalaId } : {}),
+  })
 }
 
 export function listarExtrasDoPeriodo(filters: Omit<ExtrasFilters, 'pagina'>) {

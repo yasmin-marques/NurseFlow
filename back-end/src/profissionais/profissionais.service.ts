@@ -99,13 +99,12 @@ export class ProfissionaisService {
       undefined,
       session,
     );
-    const setor = await this.exigirSetorAtivo(dto.setorId, session);
-    const subsetorId = await this.resolverSubsetor(
-      dto.formacao,
-      setor,
-      dto.subsetorId,
-      session,
-    );
+    const setor = dto.tipoVinculo === TipoVinculo.RPA
+      ? null
+      : await this.exigirSetorAtivo(dto.setorId, session);
+    const subsetorId = setor
+      ? await this.resolverSubsetor(dto.formacao, setor, dto.subsetorId, session)
+      : null;
 
     const senha = await this.hashSenhaPadrao();
     const usuario = await this.usuariosService.criar(
@@ -127,7 +126,7 @@ export class ProfissionaisService {
         coren: dto.coren,
         formacao: dto.formacao,
         tipoVinculo: dto.tipoVinculo,
-        setorId: setor._id,
+        setorId: setor?._id ?? null,
         subsetorId,
         status,
         desativadoEm:
@@ -139,7 +138,7 @@ export class ProfissionaisService {
       return this.paraResposta(
         profissional,
         usuario,
-        setor.nome,
+        setor?.nome ?? null,
         await this.nomeDoSubsetor(subsetorId, session),
       );
     } catch (erro) {
@@ -292,10 +291,13 @@ export class ProfissionaisService {
       session,
     );
 
+    const tipoVinculoFinal = dto.tipoVinculo ?? profissional.tipoVinculo;
     if (
-      dto.setorId !== undefined ||
-      dto.subsetorId !== undefined ||
-      dto.formacao !== undefined
+      tipoVinculoFinal !== TipoVinculo.RPA &&
+      (profissional.tipoVinculo === TipoVinculo.RPA ||
+        dto.setorId !== undefined ||
+        dto.subsetorId !== undefined ||
+        dto.formacao !== undefined)
     ) {
       const setor =
         dto.setorId !== undefined
@@ -342,6 +344,10 @@ export class ProfissionaisService {
 
     if (dto.status && dto.status !== profissional.status) {
       await this.aplicarStatus(profissional, dto.status);
+    }
+
+    if (tipoVinculoFinal === TipoVinculo.RPA) {
+      profissional.setorId = null;
     }
 
     usuario.set(semUndefined({ email: dto.email }));
@@ -395,9 +401,9 @@ export class ProfissionaisService {
       status === StatusProfissional.DESATIVADO ? new Date() : null;
   }
 
-  /** O setor fixo precisa existir e estar ativo (validação no backend, independente do formulário). */
-  private async exigirSetorAtivo(setorId: string, session?: ClientSession) {
-    const setor = Types.ObjectId.isValid(setorId)
+  /** O setor fixo precisa existir e estar ativo para vínculos que usam setor fixo. */
+  private async exigirSetorAtivo(setorId: string | null | undefined, session?: ClientSession) {
+    const setor = setorId && Types.ObjectId.isValid(setorId)
       ? await this.setorModel
           .findById(setorId)
           .session(session ?? null)

@@ -141,6 +141,38 @@ export class NotificacoesEscalaService {
     );
   }
 
+  async registrarExtraEnfermeiro(
+    escala: Escala & { _id: Types.ObjectId },
+    profissionalId: Types.ObjectId,
+    session: ClientSession,
+  ): Promise<void> {
+    const profissional = await this.profissionais.findById(profissionalId, { usuarioId: 1, tipoVinculo: 1 })
+      .session(session).lean().exec();
+    if (!profissional || !profissional.usuarioId || profissional.tipoVinculo === 'rpa') return;
+    const usuario = await this.usuarios.findOne({
+      _id: profissional.usuarioId,
+      $or: [{ recebeNotificacoesEscala: { $exists: false } }, { recebeNotificacoesEscala: true }],
+    }, { _id: 1 }).session(session).lean().exec();
+    if (!usuario) return;
+
+    const eventKey = `extra:escala:${String(escala._id)}:profissional:${String(profissionalId)}:${escala.revisao}`;
+    await this.notificacoes.updateOne(
+      { eventKey, destinatarioId: usuario._id },
+      {
+        $setOnInsert: {
+          escalaId: escala._id,
+          versao: Math.max(1, escala.revisao),
+          destinatarioId: usuario._id,
+          eventKey,
+          titulo: `Novo plantão extra na escala ${String(escala.mes).padStart(2, '0')}/${escala.ano}`,
+          mensagem: 'Você foi incluído como enfermeiro em um plantão extra da escala.',
+          lidaEm: null,
+        },
+      },
+      { upsert: true, session },
+    ).exec();
+  }
+
   private alocacoesPorProfissional(snapshot: SnapshotEscala): Map<string, string[]> {
     const plantoes = new Map(snapshot.plantoes.map((item) => [String(item._id), item]));
     const alocacoes = new Map<string, Set<string>>();

@@ -277,7 +277,7 @@ describe("ExtrasService", () => {
     ).rejects.toThrow(BadRequestException);
   });
 
-  it("rejeita cancelamento com justificativa vazia ou somente com espaços", async () => {
+  it("permite cancelar sem justificativa", async () => {
     const setorId = new Types.ObjectId();
     const substitutoId = new Types.ObjectId();
     const autorId = new Types.ObjectId();
@@ -292,21 +292,13 @@ describe("ExtrasService", () => {
       criadoPor: autorId,
     });
 
-    await expect(
-      service.cancelar(extra._id.toString(), {
-        justificativa: "",
-        canceladoPor: autorId,
-        revisaoEsperada: 1,
-      }),
-    ).rejects.toThrow(BadRequestException);
+    const cancelado = await service.cancelar(extra._id.toString(), {
+      canceladoPor: autorId,
+      revisaoEsperada: 1,
+    });
 
-    await expect(
-      service.cancelar(extra._id.toString(), {
-        justificativa: "     ",
-        canceladoPor: autorId,
-        revisaoEsperada: 1,
-      }),
-    ).rejects.toThrow(BadRequestException);
+    expect(cancelado.situacao).toBe(ExtraProgramadoSituacao.CANCELADO);
+    expect(cancelado.justificativaCancelamento).toBeNull();
   });
 
   it("rejeita edição e cancelamento com revisão obsoleta", async () => {

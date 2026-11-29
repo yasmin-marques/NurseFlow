@@ -106,7 +106,8 @@ export function ScaleShiftDialog({ scale, dayShifts, focusSectorId, initialDate,
   const sector = sectors.find((item) => item.id === sectorId)
   const sectorShifts = shiftsOf(sectorId)
   const availableProfessionals = useMemo(
-    () => professionals.filter((person): person is ProfessionalWithId => person.status && typeof person.id === 'string' && person.sectorId === sectorId),
+    () => professionals.filter((person): person is ProfessionalWithId =>
+      person.status && typeof person.id === 'string' && (person.bond === 'RPA' || person.sectorId === sectorId)),
     [professionals, sectorId],
   )
   const activeById = new Map(availableProfessionals.map((person) => [person.id, person]))

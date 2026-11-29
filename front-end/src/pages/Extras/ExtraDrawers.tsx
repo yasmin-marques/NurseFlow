@@ -1,6 +1,6 @@
 import { useState, type FormEvent, type ReactNode } from 'react'
 import { Drawer } from '../../components/ui/Drawer'
-import { cancelarExtra, criarExtra, editarExtra, type ExtraInput, type ScheduledExtra } from '../../services/extras'
+import { criarExtra, editarExtra, type ExtraInput, type ScheduledExtra } from '../../services/extras'
 import type { Professional } from '../Professionals/types'
 import { RpaFormModal } from './RpaFormModal'
 
@@ -20,6 +20,7 @@ type FormProps = {
   extra?: ScheduledExtra | null
   onClose: () => void
   onSaved: (extra: ScheduledExtra) => Promise<void> | void
+  onError: (message: string) => void
 }
 
 function initialForm(extra?: ScheduledExtra | null): ExtraInput {
@@ -48,31 +49,30 @@ function FieldSelect({ label, value, onChange, children, required = false }: { l
   return <label className="block text-[13px] font-semibold text-text">{label}{required ? <span className="text-danger"> *</span> : null}<select required={required} value={value} onChange={(event) => onChange(event.target.value)} className={compactClass}>{children}</select></label>
 }
 
-export function ExtraFormDrawer({ sectors, professionals, extra, onClose, onSaved }: FormProps) {
+export function ExtraFormDrawer({ sectors, professionals, extra, onClose, onSaved, onError }: FormProps) {
   const [form, setForm] = useState<ExtraInput>(() => initialForm(extra))
   const [saving, setSaving] = useState(false)
-  const [error, setError] = useState('')
   const editing = Boolean(extra)
   const set = <K extends keyof ExtraInput>(key: K, value: ExtraInput[K]) => setForm((current) => ({ ...current, [key]: value }))
 
   const submit = async (event: FormEvent) => {
     event.preventDefault()
-    if (form.motivo !== 'reforco' && !form.cobertoId) { setError('Informe o profissional coberto para este motivo.'); return }
-    setSaving(true); setError('')
+    if (form.motivo !== 'reforco' && !form.cobertoId) { onError('Informe o profissional coberto para este motivo.'); return }
+    setSaving(true)
     try {
       const result = editing
         ? await editarExtra(extra!.id, { ...form, revisaoEsperada: extra!.revisao })
         : await criarExtra({ ...form, cobertoId: form.cobertoId || undefined })
       await onSaved(result)
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Não foi possível salvar o extra.')
+      onError(cause instanceof Error ? cause.message : 'Não foi possível salvar o extra.')
       setSaving(false)
     }
   }
 
   const eligibleProfessionals = professionals.filter((person) => person.status && (person.formation === 'Enfemeiro' ? form.funcao === 'enfermeiro' : form.funcao === 'tecnico'))
   return <Drawer id="extra-form" title={editing ? `Editar extra de ${typeof extra?.substitutoId === 'object' ? extra.substitutoId.nome ?? 'profissional' : 'profissional'}` : 'Registrar extra'} description="Informe os dados da cobertura" onClose={onClose} closeDisabled={saving}
-    footer={<div className="flex items-center justify-end gap-2">{error ? <p role="alert" className="mr-auto text-xs font-semibold text-danger">{error}</p> : null}<button type="button" onClick={onClose} disabled={saving} className="rounded-xl border border-border px-4 py-2.5 text-xs font-bold">Cancelar</button><button form="extra-form-submit" type="submit" disabled={saving} className="rounded-xl bg-primary px-4 py-2.5 text-xs font-bold text-white">{saving ? 'Salvando…' : editing ? 'Salvar' : 'Salvar extra'}</button></div>}>
+    footer={<div className="flex items-center justify-end gap-2"><button type="button" onClick={onClose} disabled={saving} className="rounded-xl border border-border px-4 py-2.5 text-xs font-bold">Cancelar</button><button form="extra-form-submit" type="submit" disabled={saving} className="rounded-xl bg-primary px-4 py-2.5 text-xs font-bold text-white">{saving ? 'Salvando…' : editing ? 'Salvar' : 'Salvar extra'}</button></div>}>
     <form id="extra-form-submit" onSubmit={submit} className="space-y-5">
       {!editing ? <div className="flex gap-3 rounded-xl bg-[#eef8e9] p-4 text-sm text-primary"><span className="mt-0.5 text-lg">◷</span><span><strong className="block">Período extra</strong><span className="text-text-muted">Esta informação será considerada ao gerar novas escalas.</span></span></div> : null}
       {editing ? <ProfessionalSelect label="Profissional" required value={form.substitutoId} onChange={(value) => set('substitutoId', value)} professionals={eligibleProfessionals} /> : null}
@@ -87,14 +87,6 @@ export function ExtraFormDrawer({ sectors, professionals, extra, onClose, onSave
   </Drawer>
 }
 
-export function CancelExtraDrawer({ extra, onClose, onCancelled }: { extra: ScheduledExtra; onClose: () => void; onCancelled: (extra: ScheduledExtra) => Promise<void> | void }) {
-  const [justificativa, setJustificativa] = useState('')
-  const [error, setError] = useState('')
-  const [saving, setSaving] = useState(false)
-  const submit = async (event: FormEvent) => { event.preventDefault(); if (!justificativa.trim()) { setError('A justificativa é obrigatória.'); return }; setSaving(true); setError(''); try { await onCancelled(await cancelarExtra(extra.id, { revisaoEsperada: extra.revisao, justificativa: justificativa.trim() })) } catch (cause) { setError(cause instanceof Error ? cause.message : 'Não foi possível cancelar o extra.'); setSaving(false) } }
-  return <Drawer id="cancel-extra" title="Cancelar extra" description="O registro será preservado no histórico." onClose={onClose} closeDisabled={saving} footer={<div className="flex items-center justify-end gap-2">{error ? <p role="alert" className="mr-auto text-xs font-semibold text-danger">{error}</p> : null}<button type="button" onClick={onClose} disabled={saving} className="rounded-xl border border-border px-4 py-2.5 text-xs font-bold">Voltar</button><button form="cancel-extra-form" type="submit" disabled={saving} className="rounded-xl bg-danger px-4 py-2.5 text-xs font-bold text-white">{saving ? 'Cancelando…' : 'Confirmar cancelamento'}</button></div>}><form id="cancel-extra-form" onSubmit={submit} className="space-y-4"><p className="rounded-xl bg-neutral p-3 text-sm text-text">O extra de <strong>{extra.data}</strong> ficará cancelado, não entrará nos indicadores ativos e não será apagado.</p><label className="block text-xs font-semibold text-text">Justificativa *<textarea required value={justificativa} onChange={(event) => setJustificativa(event.target.value)} maxLength={500} rows={5} className={inputClass} /></label></form></Drawer>
-}
-
-export function RpaDrawer({ sectors, onClose, onCreated }: { sectors: ExtraSector[]; onClose: () => void; onCreated: (professional: Professional) => Promise<void> | void }) {
-  return <RpaFormModal sectors={sectors} onClose={onClose} onCreated={onCreated} />
+export function RpaDrawer({ onClose, onCreated, onError }: { onClose: () => void; onCreated: (professional: Professional) => Promise<void> | void; onError: (message: string) => void }) {
+  return <RpaFormModal onClose={onClose} onCreated={onCreated} onError={onError} />
 }

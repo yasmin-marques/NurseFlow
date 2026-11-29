@@ -3,6 +3,7 @@ import {
   ConflictException,
   Injectable,
   NotFoundException,
+  Optional,
   UnprocessableEntityException,
 } from '@nestjs/common';
 import { InjectConnection } from '@nestjs/mongoose';
@@ -52,6 +53,7 @@ import { ListarExtrasDto } from './dto/listar-extras.dto';
 import { calcularBloqueiosDoProfissional, type RestricaoEntrada } from '../escalas/montar-problema';
 import { calcularPendenciasCobertura, resumirCobertura, type AlocacaoPlantaoValidacao } from '../escalas/regras-plantao';
 import { utcDate } from '../common/utils/date';
+import { NotificacoesEscalaService } from '../notificacoes/notificacoes-escalas.service';
 
 export type CriarExtraDto = {
   data: string;
@@ -87,7 +89,7 @@ export type AtualizarExtraDto = {
 };
 
 export type CancelarExtraDto = {
-  justificativa: string;
+  justificativa?: string;
   canceladoPor: Types.ObjectId | string;
   revisaoEsperada: number;
 };
@@ -147,7 +149,10 @@ export class ExtrasService {
   private readonly configuracaoModel: Model<Configuracao>;
   private readonly usuarioModel: Model<Usuario>;
 
-  constructor(@InjectConnection() private readonly connection: Connection) {
+  constructor(
+    @InjectConnection() private readonly connection: Connection,
+    @Optional() private readonly notificacoesEscala?: NotificacoesEscalaService,
+  ) {
     this.extraModel =
       (this.connection.models['ExtraProgramado'] as Model<ExtraProgramado> | undefined) ??
       this.connection.model<ExtraProgramado>('ExtraProgramado', ExtraProgramadoSchema);
@@ -375,7 +380,33 @@ export class ExtrasService {
         .session(session)
         .exec();
       if (vinculoExistente) {
-        return extra;
+        const plantaoVinculado = await this.plantaoModel
+          .findById(vinculoExistente.plantaoId)
+          .session(session)
+          .lean()
+          .exec();
+        if (plantaoVinculado?.tipo === TipoPlantao.REGULAR || !extra.cobertoId) return extra;
+        const plantaoRegularExistente = plantaoVinculado
+          ? await this.plantaoModel
+              .findOne({
+                escalaId: escala._id,
+                setorId: plantaoVinculado.setorId,
+                data: plantaoVinculado.data,
+                horarioInicio: plantaoVinculado.horarioInicio,
+                horarioFim: plantaoVinculado.horarioFim,
+                duracaoHoras: plantaoVinculado.duracaoHoras,
+                tipo: TipoPlantao.REGULAR,
+              })
+              .session(session)
+              .lean()
+              .exec()
+          : null;
+        const cobertoNaEscala = plantaoRegularExistente
+          ? await this.plantaoProfissionalModel
+              .exists({ plantaoId: plantaoRegularExistente._id, profissionalId: extra.cobertoId })
+              .session(session)
+          : null;
+        if (!cobertoNaEscala) return extra;
       }
     }
 
@@ -410,7 +441,50 @@ export class ExtrasService {
       .session(session)
       .exec();
 
-    if (!plantao) {
+    let vinculoId: Types.ObjectId | null = null;
+    const motivoNorm = String(extra.motivo ?? '').trim().toLowerCase();
+    const eCoberturaDeAfastamento = ['ferias', 'ausencia', 'atestado'].includes(motivoNorm);
+
+    if (extra.cobertoId && eCoberturaDeAfastamento) {
+      const plantaoRegular = await this.plantaoModel
+        .findOne({
+          escalaId: escala._id,
+          setorId: extra.setorId,
+          data: dataPlantao,
+          horarioInicio,
+          horarioFim,
+          duracaoHoras,
+          tipo: TipoPlantao.REGULAR,
+        })
+        .session(session)
+        .exec();
+
+      if (plantaoRegular) {
+        const vinculoCoberto = await this.plantaoProfissionalModel
+          .findOne({ plantaoId: plantaoRegular._id, profissionalId: extra.cobertoId })
+          .session(session)
+          .exec();
+
+        if (vinculoCoberto) {
+          await this.plantaoProfissionalModel.updateOne(
+            { _id: vinculoCoberto._id },
+            {
+              $set: {
+                profissionalId: extra.substitutoId,
+                funcao: extra.funcao,
+                origemCobertura: OrigemCobertura.COMPLEMENTAR,
+                extraProgramadoId: extra._id,
+              },
+            },
+            { session },
+          );
+          plantao = plantaoRegular;
+          vinculoId = vinculoCoberto._id;
+        }
+      }
+    }
+
+    if (!vinculoId && !plantao) {
       const [novoPlantao] = await this.plantaoModel.create(
         [
           {
@@ -428,24 +502,27 @@ export class ExtrasService {
       plantao = novoPlantao;
     }
 
-    const [vinculo] = await this.plantaoProfissionalModel.create(
-      [
-        {
-          plantaoId: plantao._id,
-          profissionalId: extra.substitutoId,
-          funcao: extra.funcao,
-          lideranca: false,
-          origemCobertura: OrigemCobertura.COMPLEMENTAR,
-          extraProgramadoId: extra._id,
-        },
-      ],
-      { session },
-    );
+    if (!vinculoId) {
+      const [vinculo] = await this.plantaoProfissionalModel.create(
+        [
+          {
+            plantaoId: plantao!._id,
+            profissionalId: extra.substitutoId,
+            funcao: extra.funcao,
+            lideranca: false,
+            origemCobertura: OrigemCobertura.COMPLEMENTAR,
+            extraProgramadoId: extra._id,
+          },
+        ],
+        { session },
+      );
+      vinculoId = vinculo._id;
+    }
 
     const revisaoNova = extra.revisao + 1;
     extra.escalaId = escala._id;
-    extra.plantaoId = plantao._id;
-    extra.plantaoProfissionalId = vinculo._id;
+    extra.plantaoId = plantao!._id;
+    extra.plantaoProfissionalId = vinculoId;
     extra.revisao = revisaoNova;
     extra.atualizadoPor = usuarioId;
     await extra.save({ session });
@@ -457,8 +534,8 @@ export class ExtrasService {
       revisaoNova,
       {
         escalaId: String(escala._id),
-        plantaoId: String(plantao._id),
-        plantaoProfissionalId: String(vinculo._id),
+        plantaoId: String(plantao!._id),
+        plantaoProfissionalId: String(vinculoId),
       },
       session,
     );
@@ -471,6 +548,17 @@ export class ExtrasService {
     await this.atualizarPendenciasEscala(escala._id, session);
 
     return extra;
+  }
+
+  private async notificarEnfermeiroExtra(
+    extra: ExtraProgramadoDocument,
+    escala: Escala & { _id: Types.ObjectId },
+    session: ClientSession,
+  ): Promise<void> {
+    if (!this.notificacoesEscala) return;
+    const profissional = await this.profissionalModel.findById(extra.substitutoId, { tipoVinculo: 1 }).session(session).lean().exec();
+    if (!profissional || profissional.tipoVinculo === TipoVinculo.RPA) return;
+    await this.notificacoesEscala.registrarExtraEnfermeiro(escala, extra.substitutoId, session);
   }
 
   async validarElegibilidade(
@@ -530,17 +618,6 @@ export class ExtrasService {
         erros: [{ regra: 'setor_inativo', campo: 'setorId', mensagem: msg }],
       });
     }
-    // Todo profissional, inclusive RPA, precisa ter setor fixo compatível com o extra.
-    if (!substituto.setorId || !setor._id.equals(substituto.setorId)) {
-      const msg = substituto.setorId
-        ? 'O substituto pertence a outro setor e não pode ser escalado neste setor (setor fixo).'
-        : 'O substituto não possui setor fixo cadastrado e não pode ser escalado.';
-      throw new UnprocessableEntityException({
-        message: msg,
-        erros: [{ regra: 'setor_fixo', campo: 'setorId', mensagem: msg }],
-      });
-    }
-
     const motivoNorm = (dto.motivo ?? '').trim().toLowerCase();
     const motivosAfastamento = ['ferias', 'ausencia', 'atestado'];
     const exigeCoberto = motivosAfastamento.includes(motivoNorm);
@@ -718,7 +795,7 @@ export class ExtrasService {
     }
   }
 
-  async validarSobreposicaoEDescanso(
+  async validarSobreposicao(
     substitutoId: Types.ObjectId,
     data: string,
     opcao: ExtraOpcao,
@@ -854,26 +931,6 @@ export class ExtrasService {
         });
       }
 
-      const mesmaData = a.data.getTime() === b.data.getTime();
-      const par12Permitido =
-        mesmaData &&
-        a.duracaoHoras === 12 &&
-        a.horarioInicio === '07:00' &&
-        b.horarioInicio === '19:00' &&
-        b.duracaoHoras === 12;
-
-      if (par12Permitido) continue;
-
-      const descansoObrigatorioHoras = a.duracaoHoras >= 24 ? 72 : 36;
-      const descansoObrigatorioMs = descansoObrigatorioHoras * 3600 * 1000;
-
-      if (b.inicioMs < a.fimMs + descansoObrigatorioMs) {
-        const msg = 'O profissional não respeita o descanso obrigatório entre plantões.';
-        throw new UnprocessableEntityException({
-          message: msg,
-          erros: [{ regra: 'descanso', campo: 'opcao', mensagem: msg }],
-        });
-      }
     }
   }
 
@@ -896,7 +953,6 @@ export class ExtrasService {
     const maxExtrasPadrao = configDoc?.maxExtras ?? 2;
     const maxExtrasConcursado = configDoc?.maxExtrasConcursado ?? 1;
     const maxExtrasClt = configDoc?.maxExtrasClt ?? 1;
-    const limitePlantoes = configDoc?.limitePlantoes ?? 12;
 
     const maxExtrasPermitido =
       substituto.tipoVinculo === TipoVinculo.CONCURSADO && maxExtrasConcursado > 0
@@ -934,13 +990,10 @@ export class ExtrasService {
     const plantaoIdsInclusos = new Set(plantoes.map((p) => String(p._id)));
     const vinculoIdsInclusos = new Set(vinculos.map((v) => String(v._id)));
 
-    let plantoesRegulares = 0;
     let plantoesExtras = 0;
     for (const p of plantoes) {
       if (p.tipo === TipoPlantao.EXTRA) {
         plantoesExtras++;
-      } else {
-        plantoesRegulares++;
       }
     }
 
@@ -978,7 +1031,6 @@ export class ExtrasService {
     }
 
     const totalExtrasNoMes = plantoesExtras + outrosExtrasContados + 1;
-    const totalGeralNoMes = plantoesRegulares + totalExtrasNoMes;
 
     if (totalExtrasNoMes > maxExtrasPermitido) {
       const msg = `Limite de plantões extras excedido para o período (${totalExtrasNoMes}/${maxExtrasPermitido}).`;
@@ -994,19 +1046,6 @@ export class ExtrasService {
       });
     }
 
-    if (limitePlantoes > 0 && totalGeralNoMes > limitePlantoes) {
-      const msg = `Limite total de plantões do período excedido (${totalGeralNoMes}/${limitePlantoes}).`;
-      throw new UnprocessableEntityException({
-        message: msg,
-        erros: [
-          {
-            regra: 'limite_plantoes',
-            campo: 'substitutoId',
-            mensagem: msg,
-          },
-        ],
-      });
-    }
   }
 
   async validar(
@@ -1018,7 +1057,7 @@ export class ExtrasService {
     const { substituto } = await this.validarElegibilidade(dto, session);
     const substitutoId = substituto._id;
     await this.validarDisponibilidade(substitutoId, dto.data, dto.opcao, session);
-    await this.validarSobreposicaoEDescanso(
+    await this.validarSobreposicao(
       substitutoId,
       dto.data,
       dto.opcao,
@@ -1058,11 +1097,11 @@ export class ExtrasService {
     const criadoPor = this.normalizarId(dto.criadoPor, 'criadoPor')!;
     const cobertoId = this.normalizarId(dto.cobertoId, 'cobertoId');
     const restricaoId = this.normalizarId(dto.restricaoId, 'restricaoId');
-    const escalaId = this.normalizarId(dto.escalaId, 'escalaId');
+    let escalaId = this.normalizarId(dto.escalaId, 'escalaId');
     const plantaoId = this.normalizarId(dto.plantaoId, 'plantaoId');
     const plantaoProfissionalId = this.normalizarId(dto.plantaoProfissionalId, 'plantaoProfissionalId');
 
-    const payload = {
+    const payload = () => ({
       data: dto.data,
       opcao: dto.opcao,
       setorId,
@@ -1082,15 +1121,23 @@ export class ExtrasService {
       canceladoPor: null,
       canceladoEm: null,
       justificativaCancelamento: null,
-    };
+    });
 
     return await executarTransacao(this.connection, async (session) => {
+      if (!escalaId) {
+        const [ano, mes] = dto.data.split('-').map(Number);
+        const escalaDoPeriodo = await this.escalaModel
+          .findOne({ ano, mes, status: { $in: [StatusEscala.RASCUNHO, StatusEscala.EM_REVISAO] } })
+          .session(session)
+          .exec();
+        escalaId = escalaDoPeriodo?._id ?? null;
+      }
       if (options?.validar) {
         await this.validar(dto, session);
       }
 
       try {
-        const [extra] = await this.extraModel.create([payload], { session });
+        const [extra] = await this.extraModel.create([payload()], { session });
         await this.registrarEvento(
           extra._id,
           ExtraEventoTipo.CRIADO,
@@ -1103,6 +1150,9 @@ export class ExtrasService {
           const escala = (await this.escalaModel.findById(escalaId).session(session).exec()) as (Escala & { _id: Types.ObjectId }) | null;
           if (!escala) throw new NotFoundException('Escala informada não foi encontrada.');
           await this.executarConciliacao(extra, escala, criadoPor, session);
+          if (dto.funcao === 'enfermeiro') {
+            await this.notificarEnfermeiroExtra(extra, escala, session);
+          }
         }
         return extra;
       } catch (error: unknown) {
@@ -1368,10 +1418,6 @@ export class ExtrasService {
     const extraId = this.normalizarId(id, 'ID do extra');
     if (!extraId) throw new BadRequestException('ID do extra é obrigatório.');
 
-    if (!dto.justificativa || !dto.justificativa.trim()) {
-      throw new BadRequestException('A justificativa do cancelamento é obrigatória.');
-    }
-
     if (!dto.canceladoPor) {
       throw new BadRequestException('Usuário responsável pelo cancelamento é obrigatório.');
     }
@@ -1426,7 +1472,7 @@ export class ExtrasService {
               situacao: ExtraProgramadoSituacao.CANCELADO,
               canceladoPor,
               canceladoEm: new Date(),
-              justificativaCancelamento: dto.justificativa.trim(),
+              justificativaCancelamento: dto.justificativa?.trim() || null,
               plantaoId: null,
               plantaoProfissionalId: null,
               revisao: atual.revisao + 1,
@@ -1456,7 +1502,7 @@ export class ExtrasService {
         ExtraEventoTipo.CANCELADO,
         canceladoPor,
         atual.revisao + 1,
-        { justificativa: dto.justificativa.trim() },
+        { justificativa: dto.justificativa?.trim() || null },
         session,
       );
 

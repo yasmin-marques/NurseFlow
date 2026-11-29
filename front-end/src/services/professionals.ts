@@ -47,8 +47,7 @@ const toApi = (p: Professional) => {
     coren: p.coren,
     formacao: p.formation === 'Enfemeiro' ? 'enfermeiro' : 'tecnico',
     tipoVinculo: BOND_TO_API[p.bond],
-    // Setor fixo obrigatório: o backend valida (400/422); aqui só omitimos o vazio.
-    setorId: p.sectorId || undefined,
+    ...(p.bond !== 'RPA' ? { setorId: p.sectorId || undefined } : {}),
   }
   if (p.subsectorId !== undefined) body.subsetorId = p.formation === 'Técnico' ? p.subsectorId || null : null
   // Férias/afastamento não são editáveis aqui: só envia o status se o toggle mudou.

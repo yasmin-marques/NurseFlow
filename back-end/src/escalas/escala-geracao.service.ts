@@ -460,6 +460,7 @@ export class EscalaGeracaoService {
         profissionalId: alocacao.profissional_id,
         profissional: porId.get(alocacao.profissional_id)?.nome,
         setorId: alocacao.setor_id,
+        tipoVinculo: porId.get(alocacao.profissional_id)?.tipoVinculo,
       })),
       new Map([...porId].map(([id, profissional]) => [id, profissional.setorId])),
       nomesSetor,

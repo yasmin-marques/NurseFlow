@@ -44,7 +44,7 @@ describe('extras API service', () => {
 
     await criarExtra({ data: '2026-06-18', opcao: '12n', setorId: 'setor-1', funcao: 'enfermeiro', substitutoId: 'p-1', motivo: 'reforco' })
     await editarExtra('extra-1', { revisaoEsperada: 1, observacao: 'ajuste' })
-    await cancelarExtra('extra-1', { revisaoEsperada: 2, justificativa: 'cancelado' })
+    await cancelarExtra('extra-1', { revisaoEsperada: 2 })
 
     expect(fetchMock.mock.calls.map(([url, init]) => [url, (init as RequestInit).method])).toEqual([
       ['/api/extras', 'POST'], ['/api/extras/extra-1', 'PATCH'], ['/api/extras/extra-1/cancelar', 'POST'],

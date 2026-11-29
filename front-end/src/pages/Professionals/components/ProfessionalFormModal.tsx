@@ -53,6 +53,7 @@ export function ProfessionalFormModal({ professional, isCreating = false, onClos
     const sectorsLoading = useRef(true);
     const formationChangedWhileLoading = useRef(false);
     const [fieldErrors, setFieldErrors] = useState<{ formation?: string; sectorId?: string; subsectorId?: string }>({});
+    const isRpa = form.bond === "RPA";
     const selectedSector = sectors.find((sector) => sector.id === form.sectorId);
     const activeSubsectors = selectedSector?.subsectors.filter((subsector) => subsector.active) ?? [];
 
@@ -102,6 +103,12 @@ export function ProfessionalFormModal({ professional, isCreating = false, onClos
         setFieldErrors({});
     };
 
+    const changeBond = (bond: bondType) => {
+        setForm((current) => ({ ...current, bond, ...(bond === "RPA" ? { sectorId: null } : {}) }));
+        setBondOpen(false);
+        setFieldErrors({});
+    };
+
     const [error, setError] = useState("");
     const [saving, setSaving] = useState(false);
 
@@ -109,12 +116,12 @@ export function ProfessionalFormModal({ professional, isCreating = false, onClos
         event.preventDefault();
         const errors = {
             ...(!form.formation ? { formation: "Escolha o tipo de formação." } : {}),
-            ...(!form.sectorId ? { sectorId: "Selecione um setor." } : {}),
+            ...(!isRpa && !form.sectorId ? { sectorId: "Selecione um setor." } : {}),
             ...(form.formation === "Técnico" && form.subsectorId && selectedSector && !activeSubsectors.some((subsector) => subsector.id === form.subsectorId)
                 ? { subsectorId: "Selecione um subsetor válido ou nenhum." } : {}),
         };
         setFieldErrors(errors);
-        if (!form.formation || !form.sectorId || errors.subsectorId) return;
+        if (!form.formation || (!isRpa && !form.sectorId) || errors.subsectorId) return;
         setSaving(true);
         setError("");
         try {
@@ -192,8 +199,7 @@ export function ProfessionalFormModal({ professional, isCreating = false, onClos
                                                     role="option"
                                                     aria-selected={form.bond === bond}
                                                     onClick={() => {
-                                                        update("bond", bond);
-                                                        setBondOpen(false);
+                                                        changeBond(bond);
                                                     }}
                                                     className={`block w-full rounded-lg px-3 py-2.5 text-left text-xs font-semibold hover:bg-card-header ${form.bond === bond ? "bg-[#f1f7ef] text-primary" : "text-text"}`}
                                                 >
@@ -215,7 +221,7 @@ export function ProfessionalFormModal({ professional, isCreating = false, onClos
                             {fieldErrors.formation ? <p id="formation-error" role="alert" className="mt-1 text-[10px] text-danger">{fieldErrors.formation}</p> : null}
                         </section>
 
-                        <label className="block text-[11px] font-semibold text-text">
+                        {!isRpa ? <label className="block text-[11px] font-semibold text-text">
                             Setor fixo <span className="text-danger">*</span>
                             <span className="relative mt-1.5 block">
                                 <select
@@ -247,7 +253,7 @@ export function ProfessionalFormModal({ professional, isCreating = false, onClos
                                 {fieldErrors.sectorId || (!form.formation ? "Escolha o tipo de formação primeiro" : "O profissional só pode ser escalado neste setor.")}
                             </span>
                             {sectorsError ? <span role="alert" className="mt-1 block text-[10px] font-normal text-danger">{sectorsError}</span> : null}
-                        </label>
+                        </label> : <p className="rounded-xl bg-[#f3f5f1] px-3 py-2 text-[10px] text-text-muted">Profissionais RPA não possuem setor fixo e podem atuar em qualquer setor.</p>}
 
                         {form.formation === "Técnico" ? (
                             <label className="block text-[11px] font-semibold text-text">

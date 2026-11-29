@@ -1,6 +1,6 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Transform } from 'class-transformer';
-import { IsEmail, IsEnum, IsMongoId, IsOptional, IsString, Length, MaxLength, MinLength } from 'class-validator';
+import { IsEmail, IsEnum, IsMongoId, IsOptional, IsString, Length, MaxLength, MinLength, ValidateIf } from 'class-validator';
 import { somenteDigitos } from '../../common/utils/cpf';
 import { normalizarEspacos } from '../../common/utils/text';
 import { IsCpf } from '../../common/validators/is-cpf.validator';
@@ -37,9 +37,11 @@ export class CreateProfissionalDto {
   @IsEnum(TipoVinculo, { message: 'Tipo de vínculo inválido' })
   tipoVinculo: TipoVinculo;
 
-  @ApiProperty({ description: 'Setor fixo do profissional (id de um setor ativo). Ele só poderá ser escalado neste setor.' })
+  @ApiProperty({ required: false, description: 'Setor fixo; não se aplica a profissionais RPA, que podem atuar em qualquer setor.' })
+  @ValidateIf((dto: CreateProfissionalDto) => dto.tipoVinculo !== TipoVinculo.RPA)
   @IsMongoId({ message: 'Setor inválido' })
-  setorId: string;
+  @IsOptional()
+  setorId?: string | null;
 
   @ApiPropertyOptional({
     nullable: true,

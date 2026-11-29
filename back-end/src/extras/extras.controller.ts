@@ -106,7 +106,7 @@ export class ExtrasController {
   @Post(':id/cancelar')
   @HttpCode(HttpStatus.OK)
   @Perfis(Perfil.COORDENACAO)
-  @ApiOperation({ summary: 'Cancela logicamente um extra programado com justificativa (somente Coordenação)' })
+  @ApiOperation({ summary: 'Cancela logicamente um extra programado (somente Coordenação)' })
   @ApiOkResponse({ description: 'Extra programado cancelado com sucesso.' })
   @ApiNotFoundResponse({ description: 'Extra programado não encontrado.' })
   @ApiConflictResponse({ description: 'Conflito de revisão ou extra já cancelado.' })
@@ -151,4 +151,3 @@ export class ExtrasController {
     return this.extrasService.desconciliar(id, usuario.id);
   }
 }
-

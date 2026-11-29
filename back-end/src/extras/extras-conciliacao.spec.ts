@@ -208,7 +208,7 @@ describe('ExtrasService — Conciliação de Extras Programados com Escalas (Eta
       });
 
       const detalheAntes = await service.detalhe(extra._id.toString());
-      expect(detalheAntes.statusVinculo).toBe('sem_escala');
+      expect(detalheAntes.statusVinculo).toBe('vinculado');
 
       const conciliado = await service.conciliar(
         extra._id.toString(),
@@ -236,6 +236,53 @@ describe('ExtrasService — Conciliação de Extras Programados com Escalas (Eta
 
       const eventosVinculado = await service.contarEventos(extra._id, ExtraEventoTipo.VINCULADO);
       expect(eventosVinculado).toBe(1);
+    });
+
+    it('substitui o profissional coberto no plantão regular quando o extra é de afastamento', async () => {
+      const coberto = await criarProfissionalFixture();
+      const substituto = await criarProfissionalFixture({ coren: `COREN-SUB-${Date.now()}` });
+      const setor = await criarSetorFixture();
+      const escala = await criarEscalaFixture(StatusEscala.RASCUNHO, 2026, 10);
+      const [plantao] = await plantaoModel.create([
+        {
+          escalaId: escala._id,
+          setorId: setor._id,
+          data: new Date('2026-10-15T00:00:00.000Z'),
+          horarioInicio: '07:00',
+          horarioFim: '19:00',
+          duracaoHoras: 12,
+          tipo: TipoPlantao.REGULAR,
+        },
+      ]);
+      const [vinculoOriginal] = await plantaoProfissionalModel.create([
+        {
+          plantaoId: plantao._id,
+          profissionalId: coberto._id,
+          funcao: 'enfermeiro',
+          lideranca: false,
+          origemCobertura: OrigemCobertura.REGULAR,
+        },
+      ]);
+
+      const extra = await service.criar({
+        data: '2026-10-15',
+        opcao: ExtraOpcao.DOZE_DIA,
+        setorId: setor._id,
+        funcao: 'enfermeiro',
+        substitutoId: substituto._id,
+        cobertoId: coberto._id,
+        motivo: ExtraMotivo.AUSENCIA,
+        criadoPor: usuarioId,
+      });
+
+      const escalaAtualizada = await service.conciliar(extra._id.toString(), { escalaId: escala._id.toString() }, usuarioId);
+      const vinculoAtualizado = await plantaoProfissionalModel.findById(vinculoOriginal._id).lean();
+
+      expect(escalaAtualizada.plantaoId?.toString()).toBe(plantao._id.toString());
+      expect(escalaAtualizada.plantaoProfissionalId?.toString()).toBe(vinculoOriginal._id.toString());
+      expect(vinculoAtualizado?.profissionalId.toString()).toBe(substituto._id.toString());
+      expect(vinculoAtualizado?.extraProgramadoId?.toString()).toBe(extra._id.toString());
+      expect(vinculoAtualizado?.origemCobertura).toBe(OrigemCobertura.COMPLEMENTAR);
     });
 
     it('garante idempotência: chamar conciliar duas vezes mantém exatamente uma alocação e uma cobertura', async () => {
@@ -533,6 +580,8 @@ describe('ExtrasService — Conciliação de Extras Programados com Escalas (Eta
         criadoPor: usuarioId,
       });
 
+      await service.desconciliar(extra._id.toString(), usuarioId);
+
       // Simula falha forçada no registro de evento de auditoria
       const spyAuditoria = jest
         .spyOn(mongoose.connection.models['AuditoriaExtra'], 'create')
@@ -552,7 +601,7 @@ describe('ExtrasService — Conciliação de Extras Programados com Escalas (Eta
       const extraAposFalha = await service.buscarPorId(extra._id);
       expect(extraAposFalha?.plantaoProfissionalId).toBeNull();
       expect(extraAposFalha?.escalaId).toBeNull();
-      expect(extraAposFalha?.revisao).toBe(1);
+      expect(extraAposFalha?.revisao).toBe(3);
     });
   });
 

@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { AlertTriangle, Plus, Search } from "../../components/icons";
-import { listScales, type ScaleDetail } from "../../services/scales";
+import { listScales, startReview, type ScaleDetail } from "../../services/scales";
 import { listSectors } from "../../services/sectors";
 import { listProfessionals } from "../../services/professionals";
 import {
   listarExtras,
+  conciliarExtra,
+  cancelarExtra,
   obterExtra,
   obterResumoExtras,
   type ExtraReason,
@@ -14,12 +16,12 @@ import {
   type ScheduledExtra,
 } from "../../services/extras";
 import {
-  CancelExtraDrawer,
   ExtraFormDrawer,
   RpaDrawer,
   type ExtraProfessional,
 } from "./ExtraDrawers";
 import { accentCardClass } from "../../components/ui/AccentCard";
+import { Toast } from "../../components/ui/Toast";
 
 const REASONS: Array<{ value: string; label: string }> = [
   { value: "ferias", label: "Férias" },
@@ -90,10 +92,12 @@ function ExtraCard({
   extra,
   onEdit,
   onCancel,
+  onReconcile,
 }: {
   extra: ScheduledExtra;
   onEdit: () => void;
   onCancel: () => void;
+  onReconcile: () => void;
 }) {
   const substitute =
     personName(extra.substitutoId) ?? "Profissional não informado";
@@ -156,6 +160,16 @@ function ExtraCard({
       </div>
       {extra.situacao === "programado" ? (
         <div className="mt-3 border-t border-border pt-3">
+          {extra.statusVinculo !== "vinculado" ? (
+            <button
+              type="button"
+              onClick={onReconcile}
+              disabled={extra.escalaStatus === "finalizada"}
+              className="mb-2 w-full rounded-lg bg-primary px-3 py-2.5 text-sm font-semibold text-white hover:brightness-95 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              Aplicar à escala editável
+            </button>
+          ) : null}
           {extra.escalaStatus === "publicada" ||
           extra.escalaStatus === "finalizada" ? (
             <p className="mb-2 text-right text-xs font-semibold text-danger">
@@ -215,6 +229,17 @@ export function ExtrasPage() {
     "create" | "edit" | "cancel" | "rpa" | null
   >(null);
   const [selected, setSelected] = useState<ScheduledExtra | null>(null);
+  const [toast, setToast] = useState<string | null>(null);
+  const [pendingCancellation, setPendingCancellation] = useState<ScheduledExtra | null>(null);
+
+  useEffect(() => {
+    if (!toast) return;
+    const timer = window.setTimeout(() => {
+      setToast(null);
+      setPendingCancellation(null);
+    }, 6000);
+    return () => window.clearTimeout(timer);
+  }, [toast]);
 
   useEffect(() => {
     let active = true;
@@ -313,6 +338,34 @@ export function ExtrasPage() {
       setSelected(extra);
     }
     setDrawer("edit");
+  };
+  const reconcile = async (extra: ScheduledExtra) => {
+    try {
+      let escala = scales.find((item) => item.escala.id === extra.escalaId) ?? scales[0];
+      if (escala?.escala.status === "publicada") {
+        escala = await startReview(escala.escala.id, escala.escala.revisao);
+      }
+      await conciliarExtra(extra.id, escala?.escala.id ?? extra.escalaId ?? undefined);
+      setToast("Extra aplicado à escala com sucesso.");
+      setRetry((value) => value + 1);
+    } catch (cause) {
+      setToast(cause instanceof Error ? cause.message : "Não foi possível aplicar o extra à escala.");
+    }
+  };
+  const confirmCancel = async (extra: ScheduledExtra) => {
+    setPendingCancellation(null);
+    setToast("Cancelando extra…");
+    try {
+      await cancelarExtra(extra.id, { revisaoEsperada: extra.revisao });
+      setToast("Extra cancelado com sucesso.");
+      setRetry((value) => value + 1);
+    } catch (cause) {
+      setToast(cause instanceof Error ? cause.message : "Não foi possível cancelar o extra.");
+    }
+  };
+  const requestCancel = (extra: ScheduledExtra) => {
+    setPendingCancellation(extra);
+    setToast("Tem certeza que deseja cancelar este extra?");
   };
   const hasFilters = Boolean(
     search || sectorId || reason || situation !== "programado",
@@ -521,10 +574,8 @@ export function ExtrasPage() {
                 key={extra.id}
                 extra={extra}
                 onEdit={() => void openEdit(extra)}
-                onCancel={() => {
-                  setSelected(extra);
-                  setDrawer("cancel");
-                }}
+                onCancel={() => requestCancel(extra)}
+                onReconcile={() => void reconcile(extra)}
               />
             ))}
           </div>
@@ -567,26 +618,13 @@ export function ExtrasPage() {
             setSelected(null);
             setRetry((value) => value + 1);
           }}
-        />
-      ) : null}
-      {drawer === "cancel" && selected ? (
-        <CancelExtraDrawer
-          extra={selected}
-          onClose={() => {
-            setDrawer(null);
-            setSelected(null);
-          }}
-          onCancelled={async () => {
-            setDrawer(null);
-            setSelected(null);
-            setRetry((value) => value + 1);
-          }}
+          onError={setToast}
         />
       ) : null}
       {drawer === "rpa" ? (
         <RpaDrawer
-          sectors={sectors}
           onClose={() => setDrawer(null)}
+          onError={setToast}
           onCreated={async (professional) => {
             setProfessionals((current) => [
               ...current,
@@ -597,6 +635,12 @@ export function ExtrasPage() {
           }}
         />
       ) : null}
+      <Toast
+        message={toast}
+        tone={pendingCancellation ? "danger" : "default"}
+        action={pendingCancellation ? { label: "Sim", onClick: () => void confirmCancel(pendingCancellation) } : undefined}
+        secondaryAction={pendingCancellation ? { label: "Cancelar", onClick: () => { setPendingCancellation(null); setToast(null) } } : undefined}
+      />
     </section>
   );
 }

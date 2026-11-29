@@ -1,6 +1,6 @@
 /**
- * Regra do setor fixo: cada profissional pertence a um único setor (definido no cadastro) e só pode
- * ser escalado nele. Não é preferência nem penalidade: qualquer alocação em outro setor é inválida.
+ * Profissionais com setor fixo só podem ser escalados nele. RPA não possui setor fixo
+ * e pode ser alocado no setor do plantão.
  */
 export interface AlocacaoSetor {
   profissionalId: string;
@@ -8,13 +8,14 @@ export interface AlocacaoSetor {
   profissional?: string;
   /** Setor da vaga/plantão/escala. */
   setorId: string;
+  tipoVinculo?: string;
 }
 
 export interface SetorFixoProfissional {
   setorId?: string | null;
 }
 
-/** Erros (vazio = ok) para alocações cujo setor difere do setor cadastrado do profissional. */
+/** Erros (vazio = ok) para alocações que violam o setor fixo do profissional. */
 export function errosSetorFixo(
   alocacoes: AlocacaoSetor[],
   setorDoProfissional: ReadonlyMap<string, string | null | undefined>,
@@ -23,6 +24,7 @@ export function errosSetorFixo(
   const erros = new Set<string>();
   const rotulo = (id: string) => nomesSetor?.get(id) ?? id;
   for (const alocacao of alocacoes) {
+    if (alocacao.tipoVinculo === 'rpa') continue;
     const nome = alocacao.profissional ?? alocacao.profissionalId;
     const fixo = setorDoProfissional.get(alocacao.profissionalId);
     if (!fixo) {

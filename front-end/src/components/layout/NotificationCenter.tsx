@@ -28,6 +28,8 @@ const exchangeRejectionLabel = (notification: ExchangeNotification) =>
       ? 'Cancelada pelo solicitante'
       : 'Recusada'
 
+const isExtraNotification = (notification: ScaleNotification) => notification.eventKey.startsWith('extra:')
+
 export function NotificationCenter({ onOpenExchange, onOpenNotifications, includeExchangeNotifications = true, coordinationMode = false }: { onOpenExchange?: (id: string) => void; onOpenNotifications?: () => void; includeExchangeNotifications?: boolean; coordinationMode?: boolean }) {
   const [open, setOpen] = useState(false)
   const [list, setList] = useState<ScaleNotificationList>({ notificacoes: [], naoLidas: 0 })
@@ -264,14 +266,14 @@ export function NotificationCenter({ onOpenExchange, onOpenNotifications, includ
                       </div>
                     </div>
                     {!coordinationMode ? <div className="mt-3 flex flex-wrap gap-3">
-                      <button
+                      {!isExtraNotification(notification) ? <button
                         type="button"
                         onClick={() => void viewScale(notification)}
                         disabled={loadingVersion}
                         className="text-xs font-semibold text-primary hover:underline disabled:opacity-50"
                       >
                         {loadingVersion ? 'Abrindo escala...' : 'Ver escala publicada'}
-                      </button>
+                      </button> : null}
                       {!notification.lidaEm ? (
                         <button
                           type="button"

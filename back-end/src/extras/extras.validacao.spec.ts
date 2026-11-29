@@ -240,25 +240,21 @@ describe('ExtrasService — Validações de Elegibilidade, Disponibilidade, Desc
     ).rejects.toThrow(UnprocessableEntityException);
   });
 
-  it('rejeita extra fora do setor fixo do substituto', async () => {
+  it('permite extra em qualquer setor ativo, independentemente do setor fixo do substituto', async () => {
     const setorDoSubstituto = await criarSetor();
     const outroSetor = await criarSetor({ _id: new Types.ObjectId(), nome: 'Emergência' });
     const substituto = await criarProfissional();
     const semSetor = await criarProfissional({ setorId: null });
     const base = { data: '2027-03-05', opcao: ExtraOpcao.DOZE_DIA, funcao: 'enfermeiro' as const, motivo: 'reforco' };
 
-    await expect(service.validar({ ...base, setorId: outroSetor._id, substitutoId: substituto._id })).rejects.toThrow(
-      /outro setor/,
-    );
-    await expect(service.validar({ ...base, setorId: setorDoSubstituto._id, substitutoId: semSetor._id })).rejects.toThrow(
-      /não possui setor fixo/,
-    );
+    await expect(service.validar({ ...base, setorId: outroSetor._id, substitutoId: substituto._id })).resolves.toBeUndefined();
+    await expect(service.validar({ ...base, setorId: setorDoSubstituto._id, substitutoId: semSetor._id })).resolves.toBeUndefined();
     await expect(
       service.validar({ ...base, setorId: setorDoSubstituto._id, substitutoId: substituto._id }),
     ).resolves.toBeUndefined();
   });
 
-  it('rejeita profissional sem setor fixo, inclusive RPA', async () => {
+  it('permite profissional RPA sem setor fixo em qualquer setor', async () => {
     const setor = await criarSetor();
     const rpa = await criarProfissional({ setorId: null, tipoVinculo: TipoVinculo.RPA });
 
@@ -271,7 +267,7 @@ describe('ExtrasService — Validações de Elegibilidade, Disponibilidade, Desc
         substitutoId: rpa._id,
         motivo: 'reforco',
       }),
-    ).rejects.toThrow(/não possui setor fixo/);
+    ).resolves.toBeUndefined();
   });
 
   // 4. Substituto igual ao coberto
@@ -496,15 +492,15 @@ describe('ExtrasService — Validações de Elegibilidade, Disponibilidade, Desc
     ).resolves.not.toThrow();
   });
 
-  // 12. Descanso insuficiente entre jornadas
-  it('12. rejeita jornada com descanso insuficiente (< 36h após 12h ou < 72h após 24h), permitindo 12d + 12n no mesmo dia', async () => {
+  // 12. Descanso entre jornadas não é exigido para extras
+  it('12. permite extra sem respeitar o descanso entre jornadas', async () => {
     const setor = await criarSetor();
     const substituto = await criarProfissional();
 
     // Plantão anterior: 2027-03-12 12d (07:00 às 19:00)
     await criarPlantaoComVinculo(substituto._id, utcDate(2027, 2, 12), '07:00', 12);
 
-    // Candidata no dia seguinte: 2027-03-13 12d (descanso de apenas 12h entre 19:00 e 07:00) -> rejeita!
+    // Candidata no dia seguinte: 2027-03-13 12d (apenas 12h de intervalo) -> permitido.
     await expect(
       service.validar({
         data: '2027-03-13',
@@ -514,30 +510,18 @@ describe('ExtrasService — Validações de Elegibilidade, Disponibilidade, Desc
         substitutoId: substituto._id,
         motivo: 'reforco',
       }),
-    ).rejects.toThrow(UnprocessableEntityException);
-
-    // Exceção de semântica aprovada: 12d + 12n no MESMO dia (2027-03-12 19:00) -> permitido!
-    await expect(
-      service.validar({
-        data: '2027-03-12',
-        opcao: ExtraOpcao.DOZE_NOITE,
-        setorId: setor._id,
-        funcao: 'enfermeiro',
-        substitutoId: substituto._id,
-        motivo: 'reforco',
-      }),
     ).resolves.not.toThrow();
   });
 
-  // 13. Conflito entre meses diferentes
-  it('13. detecta descanso insuficiente entre meses diferentes (fim de fevereiro e início de março)', async () => {
+  // 13. Descanso insuficiente entre meses diferentes também é permitido para extras
+  it('13. permite extra no início do mês seguinte sem descanso obrigatório', async () => {
     const setor = await criarSetor();
     const substituto = await criarProfissional();
 
     // Plantão no último dia de fevereiro: 2027-02-28 12n (19:00 de 28/02 às 07:00 de 01/03)
     await criarPlantaoComVinculo(substituto._id, utcDate(2027, 1, 28), '19:00', 12);
 
-    // Extra no primeiro dia de março: 2027-03-01 12d (começa às 07:00 de 01/03) -> 0h de descanso!
+    // Extra no primeiro dia de março começa no fim do plantão noturno, sem descanso obrigatório.
     await expect(
       service.validar({
         data: '2027-03-01',
@@ -547,7 +531,7 @@ describe('ExtrasService — Validações de Elegibilidade, Disponibilidade, Desc
         substitutoId: substituto._id,
         motivo: 'reforco',
       }),
-    ).rejects.toThrow(UnprocessableEntityException);
+    ).resolves.not.toThrow();
   });
 
   // 14. Extra válido sendo cadastrado normalmente
@@ -851,8 +835,8 @@ describe('ExtrasService — Validações de Elegibilidade, Disponibilidade, Desc
     ).rejects.toThrow(UnprocessableEntityException);
   });
 
-  // 19. Limite total de plantões (limitePlantoes)
-  it('19. rejeita extra quando total de plantões no período excede limitePlantoes', async () => {
+  // 19. Extras ignoram o limite total de plantões (limitePlantoes)
+  it('19. permite extra quando total de plantões no período excede limitePlantoes', async () => {
     const setor = await criarSetor();
     const substituto = await criarProfissional({ formacao: Formacao.ENFERMEIRO });
     const autorId = new Types.ObjectId();
@@ -868,30 +852,21 @@ describe('ExtrasService — Validações de Elegibilidade, Disponibilidade, Desc
     await criarPlantaoComVinculo(substituto._id, utcDate(2027, 2, 5), '07:00', 12, TipoPlantao.REGULAR);
     await criarPlantaoComVinculo(substituto._id, utcDate(2027, 2, 10), '07:00', 12, TipoPlantao.REGULAR);
 
-    // Tentativa de adicionar um extra -> total seria 3 > 2 (limitePlantoes)
-    let erroCapturado: unknown;
-    try {
-      await service.criar(
-        {
-          data: '2027-03-20',
-          opcao: ExtraOpcao.DOZE_DIA,
-          setorId: setor._id,
-          funcao: 'enfermeiro',
-          substitutoId: substituto._id,
-          motivo: 'reforco',
-          criadoPor: autorId,
-        },
-        { validar: true },
-      );
-    } catch (err) {
-      erroCapturado = err;
-    }
+    // Total seria 3 > 2, mas o limite total não se aplica aos extras.
+    const extra = await service.criar(
+      {
+        data: '2027-03-20',
+        opcao: ExtraOpcao.DOZE_DIA,
+        setorId: setor._id,
+        funcao: 'enfermeiro',
+        substitutoId: substituto._id,
+        motivo: 'reforco',
+        criadoPor: autorId,
+      },
+      { validar: true },
+    );
 
-    expect(erroCapturado).toBeInstanceOf(UnprocessableEntityException);
-    const resp = (erroCapturado as UnprocessableEntityException).getResponse() as {
-      erros?: Array<{ regra: string; campo: string; mensagem: string }>;
-    };
-    expect(resp.erros![0].regra).toBe('limite_plantoes');
+    expect(extra.situacao).toBe(ExtraProgramadoSituacao.PROGRAMADO);
   });
 
   // 20. Sem limite total quando limitePlantoes é 0

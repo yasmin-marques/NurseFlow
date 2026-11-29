@@ -46,6 +46,7 @@ import { errosSetorFixo } from './setor-fixo';
 import { EscalaSnapshotService, isSnapshotEscala } from './escala-snapshot.service';
 import { GoogleAgendaSincronizacaoService } from '../google-agenda/google-agenda-sincronizacao.service';
 import { NotificacoesEscalaService } from '../notificacoes/notificacoes-escalas.service';
+import { ExtraProgramado } from '../extras/extras.schema';
 
 const MS_DIA = 86_400_000;
 
@@ -100,6 +101,7 @@ export class EscalasService {
     @InjectModel(Setor.name) private readonly setores: Model<Setor>,
     @InjectModel(Subsetor.name) private readonly subsetores: Model<Subsetor>,
     @InjectModel(Restricao.name) private readonly restricoes: Model<Restricao>,
+    @InjectModel(ExtraProgramado.name) private readonly extrasProgramados: Model<ExtraProgramado>,
     private readonly configuracoes: ConfiguracoesService,
     private readonly auditoria: EscalaAuditoriaService,
     private readonly snapshots: EscalaSnapshotService,
@@ -206,6 +208,7 @@ export class EscalasService {
       }
 
       await this.removerConteudo(escala._id, session);
+      await this.removerExtrasDoPeriodo(escala.ano, escala.mes, session);
       const removida = await this.escalas.deleteOne(
         { _id: escala._id, status: StatusEscala.RASCUNHO, revisao: revisaoEsperada },
         { session },
@@ -251,6 +254,7 @@ export class EscalasService {
         { session },
       );
       if (atualizada.matchedCount !== 1) throw new ConflictException('A escala foi atualizada por outra operação.');
+      await this.removerExtrasDoPeriodo(escala.ano, escala.mes, session);
       await this.auditoria.registrar(
         [{
           escalaId: escala._id,
@@ -623,7 +627,7 @@ export class EscalasService {
       vinculos.flatMap((vinculo) => {
         const plantao = plantaoPorId.get(String(vinculo.plantaoId));
         const profissional = profissionais.get(String(vinculo.profissionalId));
-        return plantao && profissional ? [{ profissionalId: profissional.id, profissional: profissional.nome, setorId: String(plantao.setorId) }] : [];
+        return plantao && profissional ? [{ profissionalId: profissional.id, profissional: profissional.nome, setorId: String(plantao.setorId), tipoVinculo: profissional.tipoVinculo }] : [];
       }),
       new Map([...profissionais].map(([id, perfil]) => [id, perfil.setorId])),
     );
@@ -914,7 +918,7 @@ export class EscalasService {
       ]),
     );
     const errosSetor = errosSetorFixo(
-      dto.equipe.map((item) => ({ profissionalId: item.profissionalId, profissional: profissionais.get(item.profissionalId)?.nome, setorId: dto.setorId })),
+      dto.equipe.map((item) => ({ profissionalId: item.profissionalId, profissional: profissionais.get(item.profissionalId)?.nome, setorId: dto.setorId, tipoVinculo: profissionais.get(item.profissionalId)?.tipoVinculo })),
       new Map([...profissionais].map(([id, perfil]) => [id, perfil.setorId])),
       new Map([
         [String(setor._id), setor.nome],
@@ -1114,6 +1118,7 @@ export class EscalasService {
         profissionalId: membro.profissionalId,
         profissional: profissionalPorId.get(membro.profissionalId)?.nome,
         setorId: String(item.setorId),
+        tipoVinculo: profissionalPorId.get(membro.profissionalId)?.tipoVinculo,
       }))),
       new Map([...profissionalPorId].map(([id, perfil]) => [id, perfil.setorId])),
       new Map(setoresDoLote.map((setor) => [String(setor._id), setor.nome])),
@@ -1562,6 +1567,21 @@ export class EscalasService {
     const ids = (await this.plantoes.find({ escalaId }, { _id: 1 }).session(session).lean().exec()).map((p) => p._id);
     if (ids.length > 0) await this.relacionados.deleteMany({ plantaoId: { $in: ids } }, { session });
     await this.plantoes.deleteMany({ escalaId }, { session });
+  }
+
+  /** Extras programados pertencentes ao mês da escala não sobrevivem à exclusão dela. */
+  private async removerExtrasDoPeriodo(ano: number, mes: number, session: ClientSession) {
+    const inicio = `${String(ano).padStart(4, '0')}-${String(mes).padStart(2, '0')}-01`;
+    const fim = `${String(ano).padStart(4, '0')}-${String(mes).padStart(2, '0')}-${String(diasDoMes(ano, mes)).padStart(2, '0')}`;
+    const extras = await this.extrasProgramados
+      .find({ data: { $gte: inicio, $lte: fim } }, { _id: 1 })
+      .session(session)
+      .lean()
+      .exec();
+    const ids = extras.map((extra) => extra._id);
+    if (ids.length === 0) return;
+    await this.relacionados.deleteMany({ extraProgramadoId: { $in: ids } }, { session });
+    await this.extrasProgramados.deleteMany({ _id: { $in: ids } }, { session });
   }
 
   private async setoresParaCobertura(

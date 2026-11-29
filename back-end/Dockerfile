@@ -2,7 +2,7 @@
 FROM node:24-bookworm-slim AS build
 WORKDIR /app
 COPY package.json package-lock.json ./
-RUN npm ci
+RUN npm install --global npm@10.9.4 && npm ci
 COPY tsconfig*.json nest-cli.json ./
 COPY src ./src
 RUN npm run build
