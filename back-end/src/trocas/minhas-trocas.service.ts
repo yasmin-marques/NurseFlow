@@ -13,10 +13,17 @@ import { Setor } from '../setores/schemas/setor.schema';
 import type { UsuarioAutenticado } from '../common/auth/usuario-autenticado';
 import { CriarMinhaTrocaDto, ListarMinhasTrocasDto } from './dto/minhas-trocas.dto';
 import { TrocasService } from './trocas.service';
+import { calcularBloqueiosDoProfissional } from '../escalas/montar-problema';
+import { chaveCompatibilidade } from './compatibilidade-troca';
+import { inicioPlantaoFortaleza, periodoFortaleza } from '../common/utils/date';
+import { candidatoNaJanela } from './janela-troca';
+import { protegerAgendas, protegerConfiguracao } from '../common/utils/conflito-agenda';
 
 type ShiftSnapshot = Plantao & { _id: Types.ObjectId };
 type LinkSnapshot = PlantaoProfissional & { _id: Types.ObjectId };
 type PublicSnapshot = { plantoes: ShiftSnapshot[]; profissionaisRelacionados: LinkSnapshot[] };
+const LIMITE_CANDIDATOS_TROCA_BRUTO = Number(process.env.TROCA_LIMITE_CANDIDATOS ?? 10);
+const LIMITE_CANDIDATOS_TROCA = Number.isFinite(LIMITE_CANDIDATOS_TROCA_BRUTO) ? LIMITE_CANDIDATOS_TROCA_BRUTO : 10;
 
 @Injectable()
 export class MinhasTrocasService {
@@ -99,10 +106,9 @@ export class MinhasTrocasService {
     const contexto = await this.regras.prepararContextoValidacaoCandidatos(String(meu.escala._id));
     const cadastroAtual = contexto.profissionaisPorId.get(String(profissional._id));
     if (!cadastroAtual) throw new ConflictException('Seu cadastro não foi encontrado na escala. Atualize e tente novamente.');
-    if (!cadastroAtual.setorId) throw new UnprocessableEntityException('Defina seu setor fixo antes de solicitar uma troca.');
-    const idsCompativeis = new Set([...contexto.profissionaisPorId.values()]
-      .filter((p) => String(p.setorId) === String(cadastroAtual.setorId) && p.formacao === cadastroAtual.formacao)
-      .map((p) => String(p._id)));
+    const chave = chaveCompatibilidade(cadastroAtual);
+    if (!chave) throw new UnprocessableEntityException('Defina seu setor fixo antes de solicitar uma troca.');
+    const idsCompativeis = new Set((contexto.profissionaisPorCategoriaSetorSubsetor.get(chave) ?? []).map((p) => String(p._id)));
     const agora = new Date();
 
     const candidaturasBase: { v: LinkSnapshot; shift: ShiftSnapshot; escala: typeof meu.escala }[] = [];
@@ -128,15 +134,44 @@ export class MinhasTrocasService {
 
     const cacheValidacao = new Map<string, Promise<{ impedimentos: { codigo: string; mensagem: string }[] }>>();
     const candidaturas: Record<string, unknown>[] = [];
+    const limite = Number.isInteger(LIMITE_CANDIDATOS_TROCA) && LIMITE_CANDIDATOS_TROCA > 0 ? LIMITE_CANDIDATOS_TROCA : 10;
 
     for (const { v, shift, escala } of candidaturasBase) {
+      if (candidaturas.length >= limite) break;
       const colega = contexto.profissionaisPorId.get(String(v.profissionalId));
       if (!colega || colega.status !== StatusProfissional.ATIVO) continue;
 
-      // Plantões futuros da mesma competência publicada.
-      const inicioCandidato = this.inicioPlantao(shift).getTime();
-      if (inicioCandidato <= agora.getTime()) continue;
-      // Restrições e conflitos de descanso são avaliados pela Coordenação.
+      // 1. Apenas plantões futuros na janela configurável
+      if (!candidatoNaJanela(shift, agora)) continue;
+
+      // 3. Compatibilidade de turno com as restrições do profissional
+      const ano = contexto.escala.ano;
+      const mes = contexto.escala.mes;
+      const restricoes = contexto.restricoesPorProfissional.get(String(colega._id)) ?? [];
+      const bloqueios = calcularBloqueiosDoProfissional(
+        restricoes.map((r) => ({
+          profissionalId: String(r.profissionalId), tipo: r.tipo, inicio: r.inicio, fim: r.fim,
+          diasSemana: r.diasSemana, diaSemana: r.diaSemana, turno: r.turno,
+        })),
+        ano,
+        mes,
+      );
+      const dia = new Date(meu.plantao.data).getUTCDate();
+      if (bloqueios.diasBloqueados.includes(dia)) continue;
+      const turnos = meu.plantao.duracaoHoras >= 24
+        ? ['diurno', 'noturno']
+        : [meu.plantao.horarioInicio === '07:00' ? 'diurno' : 'noturno'];
+      if (turnos.some((turno) => bloqueios.turnosBloqueados.some((tb) => tb.dia === dia && tb.turno === turno))) continue;
+
+      // 4. O candidato não pode estar escalado no dia do meu plantão,
+      // e eu não posso estar escalado no dia do candidato.
+      const candidatoOcupado = (contexto.plantoesPorProfissional.get(String(colega._id) ?? '') ?? [])
+        .some((item) => String(item.vinculo._id) !== String(v._id) && String(item.vinculo._id) !== String(meu.vinculo._id)
+          && new Date(item.plantao.data).toISOString().slice(0, 10) === new Date(meu.plantao.data).toISOString().slice(0, 10));
+      const meuOcupado = (contexto.plantoesPorProfissional.get(String(profissional._id) ?? '') ?? [])
+        .some((item) => String(item.vinculo._id) !== String(v._id) && String(item.vinculo._id) !== String(meu.vinculo._id)
+          && new Date(item.plantao.data).toISOString().slice(0, 10) === new Date(shift.data).toISOString().slice(0, 10));
+      if (candidatoOcupado || meuOcupado) continue;
 
       // 5. Somente os sobreviventes executam as regras pesadas.
       const elegibilidade = await this.regras.validarParEmMemoria(
@@ -145,7 +180,7 @@ export class MinhasTrocasService {
         contexto,
         cacheValidacao,
       );
-      if (elegibilidade.impedimentos.some((item) => !/intervalo insuficiente|descanso obrigatório|sobrepostos/i.test(item.mensagem))) continue;
+      if (elegibilidade.impedimentos.length) continue;
 
       const nomesSetores = new Map([[String(shift.setorId), contexto.setoresPorId.get(String(shift.setorId))?.nome ?? 'Setor']]);
       candidaturas.push({
@@ -163,11 +198,14 @@ export class MinhasTrocasService {
     const profissional = await this.profissionalDoUsuario(usuario);
     this.validarObjectId(dto.vinculoSolicitanteId); this.validarObjectId(dto.vinculoSolicitadoId);
     if (dto.vinculoSolicitanteId === dto.vinculoSolicitadoId) throw new UnprocessableEntityException('Selecione dois plantões diferentes.');
+    const validarOperacao = (evento: EventoTrocaProfissional) => {
+      const resumo = evento.resumoSeguro as Record<string, unknown>;
+      if (evento.acao !== 'solicitada' || resumo.vinculoSolicitanteId !== dto.vinculoSolicitanteId || resumo.vinculoSolicitadoId !== dto.vinculoSolicitadoId || resumo.versaoOficialEsperada !== dto.versaoOficialEsperada) throw new ConflictException('O identificador da operação já foi usado com outra solicitação.');
+      return String(evento.solicitacaoId);
+    };
     const existente = await this.eventos.findOne({ atorUsuarioId: new Types.ObjectId(usuario.id), operacaoId: dto.operacaoId }).lean().exec();
     if (existente) {
-      const resumo = existente.resumoSeguro as Record<string, unknown>;
-      if (existente.acao !== 'solicitada' || resumo.vinculoSolicitanteId !== dto.vinculoSolicitanteId || resumo.vinculoSolicitadoId !== dto.vinculoSolicitadoId || resumo.versaoOficialEsperada !== dto.versaoOficialEsperada) throw new ConflictException('O identificador da operação já foi usado com outra solicitação.');
-      return this.detalhe(String(existente.solicitacaoId), usuario);
+      return this.detalhe(validarOperacao(existente), usuario);
     }
     let id = '';
     await executarTransacao(this.connection, async (session) => {
@@ -178,6 +216,9 @@ export class MinhasTrocasService {
       if (this.inicioPlantao(a.plantao) <= new Date() || this.inicioPlantao(b.plantao) <= new Date()) throw new ConflictException('Os dois plantões precisam estar no futuro.');
       const destinatario = await this.profissionais.findById(b.vinculo.profissionalId).session(session).lean().exec();
       if (!destinatario || destinatario.status !== StatusProfissional.ATIVO) throw new UnprocessableEntityException('O profissional solicitado não está ativo.');
+      await protegerAgendas(this.connection, session, [profissional._id, destinatario._id]);
+      const repetida = await this.eventos.findOne({ atorUsuarioId: new Types.ObjectId(usuario.id), operacaoId: dto.operacaoId }).session(session).lean().exec();
+      if (repetida) { id = validarOperacao(repetida); return; }
       const configuracao = await this.connection.collection('configuracoes').findOne({ chave: `${a.escala.ano}-${String(a.escala.mes).padStart(2, '0')}` }, { session });
       if (!configuracao || typeof configuracao.limiteTrocas !== 'number') throw new UnprocessableEntityException('O limite mensal de trocas não está configurado.');
       const contagem = await this.trocas.countDocuments({ ano: a.escala.ano, mes: a.escala.mes, status: StatusTroca.APROVADA, $or: [{ solicitanteProfissionalId: profissional._id }, { profissionalSolicitadoId: profissional._id }] }).session(session).exec();
@@ -190,9 +231,9 @@ export class MinhasTrocasService {
         criadaEm: new Date(), resumoOriginal: { versaoOficial: a.escala.versaoPublicada, vinculoSolicitante: this.resumoVinculo(a.vinculo, a.plantao, nomesSetores), vinculoSolicitado: this.resumoVinculo(b.vinculo, b.plantao, nomesSetores) },
       }], { session });
       id = String(doc._id);
-      const validacao = await this.regras.validarNoBanco(doc._id, session, false, undefined, false);
-      const bloqueiosPedido = validacao.impedimentos.filter((item) => !/intervalo insuficiente|descanso obrigatório|sobrepostos/i.test(item.mensagem));
-      if (bloqueiosPedido.length) throw new UnprocessableEntityException({ message: 'A troca não é elegível.', impedimentos: bloqueiosPedido });
+      const validacao = await this.regras.validarNoBanco(doc._id, session, false, undefined, false, undefined, true);
+      if (validacao.impedimentos.length) throw new UnprocessableEntityException({ message: 'A troca não é elegível.', impedimentos: validacao.impedimentos });
+      await protegerConfiguracao(this.connection, session, a.escala.ano, a.escala.mes);
       await this.registrarEvento(session, usuario, profissional._id, doc._id, dto.operacaoId, 'solicitada', 'nova', StatusTroca.AGUARDANDO_RESPOSTA, { vinculoSolicitanteId: String(a.vinculo._id), vinculoSolicitadoId: String(b.vinculo._id), versaoOficialEsperada: dto.versaoOficialEsperada });
       await this.notificar(session, doc._id, String(destinatario.usuarioId), `solicitacao:${doc._id}`, 'Nova solicitação de troca', 'Você recebeu uma solicitação de troca de plantão.');
       const coordenacoes = await this.administradores.find({}).select('usuarioId').session(session).lean().exec();
@@ -226,6 +267,11 @@ export class MinhasTrocasService {
     const preexistente = await this.eventos.findOne({ atorUsuarioId: new Types.ObjectId(usuario.id), operacaoId }).lean().exec();
     if (preexistente) { if (String(preexistente.solicitacaoId) !== id || preexistente.acao !== acao) throw new ConflictException('O identificador da operação já foi utilizado com outra ação.'); return this.detalhe(id, usuario); }
     await executarTransacao(this.connection, async (session) => {
+      const repetida = await this.eventos.findOne({ atorUsuarioId: new Types.ObjectId(usuario.id), operacaoId }).session(session).lean().exec();
+      if (repetida) {
+        if (String(repetida.solicitacaoId) !== id || repetida.acao !== acao) throw new ConflictException('O identificador da operação já foi utilizado com outra ação.');
+        return;
+      }
       const troca = await this.trocas.findById(id).session(session).lean().exec();
       if (!troca) throw new NotFoundException('Solicitação não encontrada.');
       const isSender = String(troca.solicitanteProfissionalId) === String(profissional._id);
@@ -234,14 +280,15 @@ export class MinhasTrocasService {
       const statusEsperado = acao === 'cancelada' ? [StatusTroca.AGUARDANDO_RESPOSTA, StatusTroca.AGUARDANDO_COORDENACAO] : [StatusTroca.AGUARDANDO_RESPOSTA];
       if (!statusEsperado.includes(troca.status)) throw new ConflictException('A solicitação já foi respondida ou concluída.');
       if (acao === 'aceita') {
+        await protegerAgendas(this.connection, session, [troca.solicitanteProfissionalId, troca.profissionalSolicitadoId]);
         const a = await this.vinculoOficial(String(troca.vinculoSolicitanteId), session);
         const b = await this.vinculoOficial(String(troca.vinculoSolicitadoId), session);
         const resumoA = troca.resumoOriginal?.vinculoSolicitante;
         const resumoB = troca.resumoOriginal?.vinculoSolicitado;
         if (!this.termosCorrespondem(resumoA, this.resumoVinculo(a.vinculo, a.plantao)) || !this.termosCorrespondem(resumoB, this.resumoVinculo(b.vinculo, b.plantao))) throw new ConflictException('Os termos ou titulares mudaram desde a solicitação. Peça uma nova troca.');
         const validacao = await this.regras.validarNoBanco(troca._id, session, false, undefined, false);
-        const bloqueiosAceite = validacao.impedimentos.filter((item) => !/intervalo insuficiente|descanso obrigatório|sobrepostos/i.test(item.mensagem));
-        if (bloqueiosAceite.length) throw new UnprocessableEntityException({ message: 'A troca não é mais elegível.', impedimentos: bloqueiosAceite });
+        if (validacao.impedimentos.length) throw new UnprocessableEntityException({ message: 'A troca não é mais elegível.', impedimentos: validacao.impedimentos });
+        await protegerConfiguracao(this.connection, session, troca.ano, troca.mes);
         const atualizado = await this.trocas.updateOne({ _id: troca._id, status: StatusTroca.AGUARDANDO_RESPOSTA }, { $set: { status: StatusTroca.AGUARDANDO_COORDENACAO, aceite: { profissionalId: profissional._id, aceitoEm: new Date() } } }, { session });
         if (atualizado.modifiedCount !== 1) throw new ConflictException('A solicitação foi atualizada por outra operação.');
       } else {
@@ -274,7 +321,7 @@ export class MinhasTrocasService {
   }
   private resumoVinculo(v: LinkSnapshot, p: ShiftSnapshot, nomes?: Map<string, string>) { return { vinculoId: String(v._id), plantaoId: String(p._id), data: new Date(p.data).toISOString(), horarioInicio: p.horarioInicio, horarioFim: p.horarioFim, duracaoHoras: p.duracaoHoras, setorId: String(p.setorId), setor: nomes?.get(String(p.setorId)) ?? String(p.setorId), funcao: v.funcao }; }
   private termosCorrespondem(original: Record<string, unknown> | undefined, atual: Record<string, unknown>) { return Boolean(original) && ['vinculoId', 'plantaoId', 'data', 'horarioInicio', 'horarioFim', 'duracaoHoras', 'setorId', 'funcao'].every((chave) => original![chave] === atual[chave]); }
-  private inicioPlantao(plantao: Plantao) { const inicio = new Date(plantao.data); const [hora, minuto] = plantao.horarioInicio.split(':').map(Number); inicio.setUTCHours(hora, minuto, 0, 0); return inicio; }
+  private inicioPlantao(plantao: Plantao) { return inicioPlantaoFortaleza(plantao.data, plantao.horarioInicio); }
   private async profissionalDoUsuario(usuario: UsuarioAutenticado) {
     if (![Perfil.ENFERMEIRO, Perfil.TECNICO].includes(usuario.perfil) || !usuario.profissionalId || !Types.ObjectId.isValid(usuario.profissionalId)) throw new ForbiddenException('Cadastro profissional não associado à conta.');
     const profissional = await this.profissionais.findById(usuario.profissionalId).lean().exec();
@@ -283,7 +330,7 @@ export class MinhasTrocasService {
   }
   private async nomeProfissional(id: Types.ObjectId) { const p = await this.profissionais.findById(id).select('usuarioId').lean().exec(); const u = p ? await this.usuarios.findById(p.usuarioId).select('nome').lean().exec() : null; return u?.nome ?? 'Profissional'; }
   private validarObjectId(id: string) { if (!Types.ObjectId.isValid(id)) throw new NotFoundException('Solicitação não encontrada.'); }
-  private periodosProximos(date: Date) { const y = date.getUTCFullYear(), m = date.getUTCMonth() + 1; return [{ ano: y, mes: m }, { ano: m === 12 ? y + 1 : y, mes: m === 12 ? 1 : m + 1 }]; }
+  private periodosProximos(date: Date) { const { ano: y, mes: m } = periodoFortaleza(date); return [{ ano: y, mes: m }, { ano: m === 12 ? y + 1 : y, mes: m === 12 ? 1 : m + 1 }]; }
   private async registrarEvento(session: ClientSession, usuario: UsuarioAutenticado, profissionalId: Types.ObjectId, solicitacaoId: Types.ObjectId, operacaoId: string, acao: string, anterior: string, novo: string, resumoSeguro: Record<string, unknown>) {
     const assinaturaOperacao = createHash('sha256').update(JSON.stringify({ solicitacaoId: String(solicitacaoId), acao, resumoSeguro })).digest('hex');
     await this.eventos.create([{ solicitacaoId, atorUsuarioId: new Types.ObjectId(usuario.id), atorProfissionalId: profissionalId, acao, estadoAnterior: anterior, estadoNovo: novo, operacaoId, assinaturaOperacao, resumoSeguro: Object.keys(resumoSeguro).length ? resumoSeguro : { acao }, ocorridoEm: new Date() }], { session });

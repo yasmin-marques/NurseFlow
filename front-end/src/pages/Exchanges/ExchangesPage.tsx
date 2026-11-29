@@ -43,7 +43,6 @@ function ExchangeDetails({ troca, validation, onClose }: { troca: Troca; validat
   const recusada = troca.status === 'recusada_pela_coordenacao' || troca.status === 'recusada_pelo_profissional'
   const status = troca.status === 'aprovada' ? 'Solicitação aprovada' : recusada ? recusaLabelCoordenacao(troca) : 'Aguardando Coordenação'
   const justificativa = troca.decisaoCoordenacao?.justificativa
-  const impedimentosVisiveis = validation?.impedimentos.filter((item) => !/intervalo insuficiente|descanso obrigatório|sobrepostos/i.test(item.mensagem)) ?? []
   const avisosVisiveis = validation?.avisos.filter((aviso) => aviso.codigo !== 'COBERTURA_INSUFICIENTE') ?? []
 
   return <section aria-label="Detalhes da troca" className="mt-4 min-w-0 rounded-xl border border-border bg-page p-4 sm:p-5">
@@ -63,8 +62,8 @@ function ExchangeDetails({ troca, validation, onClose }: { troca: Troca; validat
         </dl> : <p className="mt-3 text-sm text-text-muted">Informações do plantão indisponíveis.</p>}
       </article>)}
     </div>
-    {validation && (impedimentosVisiveis.length > 0 || avisosVisiveis.length > 0) ? <div aria-label="Elegibilidade da troca" className="mt-4 space-y-2 text-sm leading-5">
-      {impedimentosVisiveis.map((item, index) => <p key={`${item.codigo}-${index}`} className="wrap-break-word text-red-700">{item.mensagem}</p>)}
+    {validation && (validation.impedimentos.length > 0 || avisosVisiveis.length > 0) ? <div aria-label="Elegibilidade da troca" className="mt-4 space-y-2 text-sm leading-5">
+      {validation.impedimentos.map((item, index) => <p key={`${item.codigo}-${index}`} className="wrap-break-word text-red-700">{item.mensagem}</p>)}
       {avisosVisiveis.map((item, index) => <p key={`${item.codigo}-${index}`} className="wrap-break-word text-amber-700">{item.mensagem}</p>)}
     </div> : null}
     {finalizada && justificativa?.trim() ? <p className="mt-4 wrap-break-word border-t border-border pt-3 text-sm leading-5 text-text"><span className="font-semibold">Motivo da recusa:</span> {justificativa.trim()}</p> : null}
@@ -90,7 +89,6 @@ export function ExchangesPage({ onCountChange }: { onCountChange?: (count: numbe
   const [selected, setSelected] = useState<Troca | null>(null)
   const [detailsOpen, setDetailsOpen] = useState(false)
   const [validation, setValidation] = useState<ValidacaoTroca | null>(null)
-  const bloqueiosAprovacao = validation?.impedimentos.filter((item) => !/intervalo insuficiente|descanso obrigatório|sobrepostos/i.test(item.mensagem)) ?? []
   const [dialog, setDialog] = useState<'approve' | 'reject' | null>(null)
   const [reason, setReason] = useState('')
   const [exception, setException] = useState(false)
@@ -100,38 +98,49 @@ export function ExchangesPage({ onCountChange }: { onCountChange?: (count: numbe
   const [notice, setNotice] = useState<string | null>(null)
   const dialogRef = useRef<HTMLDivElement>(null)
   const focusReturnRef = useRef<HTMLElement | null>(null)
-  const changeTab = (next: TrocaTab) => { setSelected(null); setDetailsOpen(false); setValidation(null); setTab(next) }
+  const listRequest = useRef(0)
+  const detailRequest = useRef(0)
+  const savingRef = useRef(false)
+  const operations = useRef(new Map<string, string>())
+  const changeTab = (next: TrocaTab) => { if (next !== tab) listRequest.current++; detailRequest.current++; setSelected(null); setDetailsOpen(false); setValidation(null); setTab(next) }
 
   const load = useCallback(async () => {
+    const requestId = ++listRequest.current
     setLoading(true); setError(null)
     try {
       const page = await listarTrocas({ status: tab, ano: year, mes: month })
+      if (requestId !== listRequest.current) return
       setItems(page.itens); setCounts({ pendentes: page.contadores.pendentes, aprovadas: page.contadores.aprovadas, recusadas: page.contadores.recusadas }); onCountChange?.(page.contadores.aguardandoCoordenacao)
-    } catch (cause) { setError(cause instanceof Error ? cause.message : 'Não foi possível carregar as solicitações.') }
-    finally { setLoading(false) }
+    } catch (cause) { if (requestId === listRequest.current) setError(cause instanceof Error ? cause.message : 'Não foi possível carregar as solicitações.') }
+    finally { if (requestId === listRequest.current) setLoading(false) }
   }, [tab, year, month, onCountChange])
   useEffect(() => {
     let cancelled = false
     queueMicrotask(() => { if (!cancelled) void load() })
-    return () => { cancelled = true }
+    return () => { cancelled = true; listRequest.current++; detailRequest.current++ }
   }, [load])
 
   const openDetails = async (item: Troca, expand = true) => {
+    const requestId = ++detailRequest.current
     setSelected(item); setDetailsOpen(expand); setValidation(null); setError(null)
     try {
       const detail = await obterTroca(item.id)
+      if (requestId !== detailRequest.current) return null
       setSelected(detail)
       if (detail.status !== 'aguardando_coordenacao') return { detail, validation: null }
 
       try {
         const validation = await validarTroca(item.id)
+        if (requestId !== detailRequest.current) return null
         setValidation(validation)
         return { detail, validation }
       } catch (cause) {
+        if (requestId !== detailRequest.current) return null
         setError(cause instanceof Error ? `Detalhes carregados, mas não foi possível validar a troca. ${cause.message}` : 'Detalhes carregados, mas não foi possível validar a troca.')
         return { detail, validation: null }
       }
     } catch (cause) {
+      if (requestId !== detailRequest.current) return null
       setError(cause instanceof Error ? cause.message : 'Não foi possível carregar os detalhes.')
       return null
     }
@@ -160,13 +169,17 @@ export function ExchangesPage({ onCountChange }: { onCountChange?: (count: numbe
 
   const decide = async () => {
     const limiteAtingido = validation?.avisos.some((item) => item.codigo === 'LIMITE_ATINGIDO') ?? false
-    if (!selected || dialog === 'approve' && (bloqueiosAprovacao.length || limiteAtingido && (!exception || !reason.trim()))) return
+    if (savingRef.current || !selected || !dialog || dialog === 'approve' && (!validation || validation.impedimentos.length || limiteAtingido && (!exception || !reason.trim()))) return
+    savingRef.current = true
     setSaving(true); setError(null)
+    const operationKey = JSON.stringify([selected.id, dialog, dialog === 'approve' ? validation?.revisaoEsperada : 0, dialog === 'approve' && exception, reason.trim()])
+    const operacaoId = operations.current.get(operationKey) ?? crypto.randomUUID()
+    operations.current.set(operationKey, operacaoId)
     try {
-      const operacaoId = crypto.randomUUID()
       if (dialog === 'approve') await aprovarTroca(selected.id, { revisaoEsperada: validation!.revisaoEsperada, operacaoId,
         excecaoLimite: exception, justificativa: exception ? reason.trim() : undefined })
       else await recusarTroca(selected.id, { revisaoEsperada: 0, operacaoId, justificativa: reason.trim() || undefined })
+      operations.current.delete(operationKey)
       setNotice(dialog === 'approve' ? 'Troca aprovada e confirmada pelo servidor.' : 'Troca recusada e confirmada pelo servidor.')
       setDialog(null); setSelected(null); setDetailsOpen(false); setValidation(null); setReason(''); setException(false)
       window.dispatchEvent(new Event('nurseflow:trocas-updated'))
@@ -178,7 +191,7 @@ export function ExchangesPage({ onCountChange }: { onCountChange?: (count: numbe
           ? `Não foi possível concluir. ${cause.message}`.split('. ').slice(0, 2).join('. ')
           : 'Não foi possível concluir a decisão. Atualize os dados.')
     }
-    finally { setSaving(false) }
+    finally { savingRef.current = false; setSaving(false) }
   }
   const askDecision = async (item: Troca, decision: 'approve' | 'reject', trigger: HTMLElement) => {
     focusReturnRef.current = trigger
@@ -205,6 +218,8 @@ export function ExchangesPage({ onCountChange }: { onCountChange?: (count: numbe
         yearId="exchange-year"
         yearAriaLabel="Ano das solicitações"
         onChange={(next) => {
+          listRequest.current++
+          detailRequest.current++
           setSelected(null)
           setDetailsOpen(false)
           setValidation(null)
@@ -234,7 +249,7 @@ export function ExchangesPage({ onCountChange }: { onCountChange?: (count: numbe
             aria-expanded={expanded}
             aria-controls={`exchange-details-${item.id}`}
             onClick={() => {
-              if (expanded) setDetailsOpen(false)
+              if (expanded) { detailRequest.current++; setDetailsOpen(false) }
               else if (selected?.id === item.id) setDetailsOpen(true)
               else void openDetails(item)
             }}
@@ -305,9 +320,9 @@ export function ExchangesPage({ onCountChange }: { onCountChange?: (count: numbe
             </label>
           ) : null}
 
-          {dialog === 'approve' && bloqueiosAprovacao.length ? (
+          {dialog === 'approve' && validation?.impedimentos.length ? (
             <div role="alert" className="mt-3 rounded-lg bg-red-50 p-3 text-center text-sm text-red-700">
-              {bloqueiosAprovacao.map((item, index) => <p key={`${item.codigo}-${index}`}>{item.mensagem}</p>)}
+              {validation.impedimentos.map((item, index) => <p key={`${item.codigo}-${index}`}>{item.mensagem}</p>)}
             </div>
           ) : null}
           {dialog === 'approve' && validation?.avisos.some((item) => item.codigo === 'LIMITE_ATINGIDO') ? (
@@ -323,7 +338,7 @@ export function ExchangesPage({ onCountChange }: { onCountChange?: (count: numbe
             </button>
             <button
               type="button"
-              disabled={saving || dialog === 'approve' && (Boolean(bloqueiosAprovacao.length) || validation?.avisos.some((item) => item.codigo === 'LIMITE_ATINGIDO') && (!exception || !reason.trim()))}
+              disabled={saving || dialog === 'approve' && (Boolean(validation?.impedimentos.length) || validation?.avisos.some((item) => item.codigo === 'LIMITE_ATINGIDO') && (!exception || !reason.trim()))}
               onClick={() => void decide()}
               className={`min-h-10 rounded-lg px-6 py-2.5 text-xs font-bold text-white disabled:opacity-50 ${dialog === 'approve' ? 'bg-primary' : 'bg-red-600'}`}
             >

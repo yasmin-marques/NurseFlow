@@ -45,6 +45,7 @@ describe("Restrições e Configurações (e2e)", () => {
     await aplicarMigrations(banco.uri);
     process.env.MONGODB_URI = banco.uri;
     process.env.JWT_SECRET = "segredo-de-teste-com-mais-de-16-caracteres";
+    process.env.PROFISSIONAL_SENHA_PADRAO = SENHA;
 
     const { AppModule } = await import("../src/app.module.js");
     const modulo = await Test.createTestingModule({
@@ -86,7 +87,6 @@ describe("Restrições e Configurações (e2e)", () => {
             formacao,
             tipoVinculo: "clt",
             email,
-            senha: SENHA,
             setorId: setorFixoId,
           })
           .expect(201)
