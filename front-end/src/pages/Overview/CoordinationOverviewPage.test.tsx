@@ -45,7 +45,7 @@ describe('CoordinationOverviewPage quick actions', () => {
   it('opens the existing professional, extra, and PDF forms from the dashboard', async () => {
     const user = userEvent.setup()
     render(<CoordinationOverviewPage userName="Paloma" onNavigate={vi.fn()} />)
-    await screen.findByRole('heading', { name: 'Bom dia, Paloma.' })
+    await screen.findByRole('heading', { name: 'Olá, Paloma.' })
 
     await user.click(screen.getByRole('button', { name: /Novo profissional/ }))
     const professionalDialog = await screen.findByRole('dialog', { name: 'Cadastrar profissional' })
