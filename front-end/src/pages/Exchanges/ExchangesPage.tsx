@@ -43,6 +43,7 @@ function ExchangeDetails({ troca, validation, onClose }: { troca: Troca; validat
   const recusada = troca.status === 'recusada_pela_coordenacao' || troca.status === 'recusada_pelo_profissional'
   const status = troca.status === 'aprovada' ? 'Solicitação aprovada' : recusada ? recusaLabelCoordenacao(troca) : 'Aguardando Coordenação'
   const justificativa = troca.decisaoCoordenacao?.justificativa
+  const impedimentosVisiveis = validation?.impedimentos.filter((item) => !/intervalo insuficiente|descanso obrigatório|sobrepostos/i.test(item.mensagem)) ?? []
   const avisosVisiveis = validation?.avisos.filter((aviso) => aviso.codigo !== 'COBERTURA_INSUFICIENTE') ?? []
 
   return <section aria-label="Detalhes da troca" className="mt-4 min-w-0 rounded-xl border border-border bg-page p-4 sm:p-5">
@@ -62,8 +63,8 @@ function ExchangeDetails({ troca, validation, onClose }: { troca: Troca; validat
         </dl> : <p className="mt-3 text-sm text-text-muted">Informações do plantão indisponíveis.</p>}
       </article>)}
     </div>
-    {validation && (validation.impedimentos.length > 0 || avisosVisiveis.length > 0) ? <div aria-label="Elegibilidade da troca" className="mt-4 space-y-2 text-sm leading-5">
-      {validation.impedimentos.map((item, index) => <p key={`${item.codigo}-${index}`} className="wrap-break-word text-red-700">{item.mensagem}</p>)}
+    {validation && (impedimentosVisiveis.length > 0 || avisosVisiveis.length > 0) ? <div aria-label="Elegibilidade da troca" className="mt-4 space-y-2 text-sm leading-5">
+      {impedimentosVisiveis.map((item, index) => <p key={`${item.codigo}-${index}`} className="wrap-break-word text-red-700">{item.mensagem}</p>)}
       {avisosVisiveis.map((item, index) => <p key={`${item.codigo}-${index}`} className="wrap-break-word text-amber-700">{item.mensagem}</p>)}
     </div> : null}
     {finalizada && justificativa?.trim() ? <p className="mt-4 wrap-break-word border-t border-border pt-3 text-sm leading-5 text-text"><span className="font-semibold">Motivo da recusa:</span> {justificativa.trim()}</p> : null}
@@ -89,6 +90,7 @@ export function ExchangesPage({ onCountChange }: { onCountChange?: (count: numbe
   const [selected, setSelected] = useState<Troca | null>(null)
   const [detailsOpen, setDetailsOpen] = useState(false)
   const [validation, setValidation] = useState<ValidacaoTroca | null>(null)
+  const bloqueiosAprovacao = validation?.impedimentos.filter((item) => !/intervalo insuficiente|descanso obrigatório|sobrepostos/i.test(item.mensagem)) ?? []
   const [dialog, setDialog] = useState<'approve' | 'reject' | null>(null)
   const [reason, setReason] = useState('')
   const [exception, setException] = useState(false)
@@ -158,7 +160,7 @@ export function ExchangesPage({ onCountChange }: { onCountChange?: (count: numbe
 
   const decide = async () => {
     const limiteAtingido = validation?.avisos.some((item) => item.codigo === 'LIMITE_ATINGIDO') ?? false
-    if (!selected || dialog === 'approve' && (validation?.impedimentos.length || limiteAtingido && (!exception || !reason.trim()))) return
+    if (!selected || dialog === 'approve' && (bloqueiosAprovacao.length || limiteAtingido && (!exception || !reason.trim()))) return
     setSaving(true); setError(null)
     try {
       const operacaoId = crypto.randomUUID()
@@ -303,9 +305,9 @@ export function ExchangesPage({ onCountChange }: { onCountChange?: (count: numbe
             </label>
           ) : null}
 
-          {dialog === 'approve' && validation?.impedimentos.length ? (
+          {dialog === 'approve' && bloqueiosAprovacao.length ? (
             <div role="alert" className="mt-3 rounded-lg bg-red-50 p-3 text-center text-sm text-red-700">
-              {validation.impedimentos.map((item, index) => <p key={`${item.codigo}-${index}`}>{item.mensagem}</p>)}
+              {bloqueiosAprovacao.map((item, index) => <p key={`${item.codigo}-${index}`}>{item.mensagem}</p>)}
             </div>
           ) : null}
           {dialog === 'approve' && validation?.avisos.some((item) => item.codigo === 'LIMITE_ATINGIDO') ? (
@@ -321,7 +323,7 @@ export function ExchangesPage({ onCountChange }: { onCountChange?: (count: numbe
             </button>
             <button
               type="button"
-              disabled={saving || dialog === 'approve' && (Boolean(validation?.impedimentos.length) || validation?.avisos.some((item) => item.codigo === 'LIMITE_ATINGIDO') && (!exception || !reason.trim()))}
+              disabled={saving || dialog === 'approve' && (Boolean(bloqueiosAprovacao.length) || validation?.avisos.some((item) => item.codigo === 'LIMITE_ATINGIDO') && (!exception || !reason.trim()))}
               onClick={() => void decide()}
               className={`min-h-10 rounded-lg px-6 py-2.5 text-xs font-bold text-white disabled:opacity-50 ${dialog === 'approve' ? 'bg-primary' : 'bg-red-600'}`}
             >

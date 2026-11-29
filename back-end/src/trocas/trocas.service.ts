@@ -214,7 +214,7 @@ export class TrocasService {
         throw new UnprocessableEntityException({ message: 'O limite mensal de trocas foi atingido.', erros: ['Somente a Coordenação pode autorizar uma exceção com justificativa.'], impedimentos: validacao.avisos });
       }
       if (!limiteBloqueia && dto.excecaoLimite) throw new UnprocessableEntityException('Não é necessária uma exceção de limite para esta troca.');
-      const bloqueios = validacao.impedimentos;
+      const bloqueios = validacao.impedimentos.filter((item) => !/intervalo insuficiente|descanso obrigatório|sobrepostos/i.test(item.mensagem));
       if (bloqueios.length) throw new UnprocessableEntityException({ message: 'A troca não pode ser aprovada.', impedimentos: bloqueios });
       const vinculoA = await this.vinculos.findById(troca.vinculoSolicitanteId).session(session).lean().exec();
       const vinculoB = await this.vinculos.findById(troca.vinculoSolicitadoId).session(session).lean().exec();
