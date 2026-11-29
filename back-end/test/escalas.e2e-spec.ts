@@ -17,6 +17,7 @@ class OtimizadorFalso extends OtimizadorEscala {
   falhar = false;
   duplicarVinculo = false;
   respeitarFixas = false;
+  alocarForaDoSetor = false;
   respostaIncompativel = false;
   bloquear = false;
   private liberar?: () => void;
@@ -49,16 +50,14 @@ class OtimizadorFalso extends OtimizadorEscala {
     if (this.respostaIncompativel) {
       return { versao_contrato: 1, capacidades: [], alocacoes: [], descobertos: [], estatisticas: {} } as unknown as SolucaoOtimizacao;
     }
-    const enf = problema.profissionais.find((p) => p.formacao === 'enfermeiro')!;
-    const alocacoes: SolucaoOtimizacao['alocacoes'] = problema.setores.map((s) => ({
-      profissional_id: enf.id,
-      setor_id: s.id,
-      dia: 1 + problema.setores.indexOf(s) * 4,
-      opcao: '24h',
-      extra: false,
-    }));
-    if (this.duplicarVinculo) alocacoes.push({ ...alocacoes[0] });
-    alocacoes.push({ ...alocacoes[0], dia: 21, extra: true });
+    const alocacoes: SolucaoOtimizacao['alocacoes'] = problema.setores.flatMap((s) => {
+      const enfermeiro = problema.profissionais.find((p) => p.formacao === 'enfermeiro' && (this.alocarForaDoSetor || p.setor_id === s.id));
+      return enfermeiro ? [{ profissional_id: enfermeiro.id, setor_id: s.id, dia: 1, opcao: '24h' as const, extra: false }] : [];
+    });
+    alocacoes.sort((a, b) => problema.profissionais.findIndex((p) => p.id === a.profissional_id) - problema.profissionais.findIndex((p) => p.id === b.profissional_id));
+    alocacoes.forEach((item, indice) => { item.dia = 1 + indice * 4; });
+    if (this.duplicarVinculo && alocacoes.length) alocacoes.push({ ...alocacoes[0] });
+    if (alocacoes.length) alocacoes.push({ ...alocacoes[0], dia: 21, extra: true });
     if (this.respeitarFixas) {
       for (const fixa of problema.alocacoes_fixas) {
         alocacoes.push({
@@ -86,10 +85,10 @@ class OtimizadorFalso extends OtimizadorEscala {
         total_descobertos: 1,
         cargas: problema.profissionais.map((p) => ({
           profissional_id: p.id,
-          plantoes_24h: p.id === enf.id ? alocacoes.length : 0,
+          plantoes_24h: alocacoes.filter((item) => item.profissional_id === p.id).length,
           plantoes_12h: 0,
-          extras: p.id === enf.id ? 1 : 0,
-          faltam_24h: p.id === enf.id ? 0 : p.carga_24h,
+          extras: alocacoes.filter((item) => item.profissional_id === p.id && item.extra).length,
+          faltam_24h: p.carga_24h,
           faltam_12h: 0,
         })),
       },
@@ -114,6 +113,8 @@ describe('Geração automática de escalas (e2e)', () => {
   let tokenEnf: string;
   let idEnf: string;
   let idTec: string;
+  let idEnfB: string;
+  let idTecB: string;
   const otimizador = new OtimizadorFalso();
 
   const auth = (token: string) => ({ Authorization: `Bearer ${token}` });
@@ -123,6 +124,11 @@ describe('Geração automática de escalas (e2e)', () => {
   const gerar = (corpo: object, token = tokenCoord) => http.post('/escalas/gerar').set(auth(token)).send(corpo);
   const configurarCargas = (ano: number, mes: number, plantoes24h: number, diasMes = 31) =>
     http.put(`/configuracoes/cargas?ano=${ano}&mes=${mes}`).set(auth(tokenCoord)).send({ vinculo: 'clt', diasMes, plantoes24h, plantoes12h: 0 });
+  const atribuirSetor = async (setorId: string) => {
+    for (const id of [idEnf, idTec]) {
+      await http.patch(`/profissionais/${id}`).set(auth(tokenCoord)).send({ setorId }).expect(200);
+    }
+  };
 
   beforeAll(async () => {
     banco = await iniciarBanco('nurseflow_escalas');
@@ -157,7 +163,6 @@ describe('Geração automática de escalas (e2e)', () => {
     // desejados com `atribuirSetor`, e a geração ignora profissionais cujo setor está fora do escopo).
     const quantitativoBase = { enfermeiros: 0, tecnicos: 0 };
     const setorBase = (await http.post('/setores').set(auth(tokenCoord)).send({ nome: 'Setor de partida', plantao24h: quantitativoBase }).expect(201)).body.id as string;
-    await http.patch(`/setores/${setorBase}/inativar`).set(auth(tokenCoord)).expect(200);
     const criar = async (nome: string, cpf: string, coren: string, formacao: string, email: string) =>
       (
         await http
@@ -169,6 +174,7 @@ describe('Geração automática de escalas (e2e)', () => {
     idEnf = await criar('Ana Souza', '529.982.247-25', 'COREN-CE 111111', 'enfermeiro', 'ana@nurseflow.com');
     idTec = await criar('Rafael Lima', '390.533.447-05', 'COREN-CE 222222', 'tecnico', 'rafael@nurseflow.com');
     tokenEnf = await login('ana@nurseflow.com');
+    await http.patch(`/setores/${setorBase}/inativar`).set(auth(tokenCoord)).expect(200);
   });
 
   afterAll(async () => {
@@ -363,13 +369,13 @@ describe('Geração automática de escalas (e2e)', () => {
     it('reserva extra ativo fora do escopo sem materializá-lo como alocação fixa', async () => {
       await configurarCargas(2028, 2, 4, 29).expect(200);
       const extra = await http.post('/extras').set(auth(tokenCoord)).send({
-        data: '2028-02-01', opcao: '12d', setorId: setorB, funcao: 'enfermeiro', substitutoId: idEnf, motivo: 'reforco',
+        data: '2028-02-01', opcao: '12d', setorId: setorB, funcao: 'enfermeiro', substitutoId: idEnfB, motivo: 'reforco',
       }).expect(201);
 
       await gerar({ ano: 2028, mes: 2, setorIds: [setorA] }).expect(201);
       const problema = otimizador.problemas.at(-1)!;
       expect(problema.alocacoes_fixas).toEqual([]);
-      expect(problema.profissionais.find((p) => p.id === idEnf)?.turnos_bloqueados).toContainEqual({ dia: 1, turno: 'diurno' });
+      expect(problema.profissionais.map((p) => p.id)).not.toContain(idEnfB);
       expect(extra.body._id).toBeDefined();
     });
 
@@ -447,8 +453,8 @@ describe('Geração automática de escalas (e2e)', () => {
           tipo: 'extra',
           coberturaReconhecida: true,
           equipe: [
-            { profissionalId: idEnf, funcao: 'enfermeiro', lideranca: true, origemCobertura: 'restricao' },
-            { profissionalId: idTec, funcao: 'tecnico' },
+            { profissionalId: idEnfB, funcao: 'enfermeiro', lideranca: true, origemCobertura: 'restricao' },
+            { profissionalId: idTecB, funcao: 'tecnico' },
           ],
         })
         .expect(200);
@@ -1422,6 +1428,7 @@ describe('Geração automática de escalas (e2e)', () => {
         .set(auth(tokenCoord))
         .send({ nome: 'Setor de fingerprint', plantao24h: { enfermeiros: 1, tecnicos: 0 } })
         .expect(201);
+      await atribuirSetor(setor.body.id);
       const extra = await http
         .post('/extras')
         .set(auth(tokenCoord))
