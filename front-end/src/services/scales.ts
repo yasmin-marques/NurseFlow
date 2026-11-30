@@ -34,6 +34,7 @@ export interface ScheduleProfessional {
   nome: string
   formacao: ShiftRole
   vinculo: 'concursado' | 'clt' | 'rpa'
+  status?: 'ativo' | 'desativado' | 'afastado' | 'ferias'
   lideranca: boolean
   origemCobertura: CoverageOrigin
   subsetor?: { id: string; nome: string } | null
@@ -158,6 +159,7 @@ interface ApiScheduleProfessional {
   nome: string
   formacao: ShiftRole
   vinculo: ScheduleProfessional['vinculo']
+  status?: ScheduleProfessional['status']
   lideranca?: boolean
   origemCobertura?: CoverageOrigin
   subsetor?: { id: string; nome: string } | null

@@ -111,17 +111,19 @@ export function ScaleShiftDialog({ scale, dayShifts, focusSectorId, initialDate,
     [professionals, sectorId],
   )
   const activeById = new Map(availableProfessionals.map((person) => [person.id, person]))
+  const registeredById = new Map(professionals.flatMap((person) => person.id ? [[person.id, person] as const] : []))
   const knownById = new Map(scale.plantoes.flatMap((item) => item.profissionais).map((person) => [person.id, person]))
   const infoOf = (id: string) => {
     const activePerson = activeById.get(id)
+    const registeredPerson = registeredById.get(id)
     const known = knownById.get(id)
     return {
-      name: activePerson?.name ?? known?.nome ?? id,
-      formation: activePerson ? formationFor(activePerson) : known?.formacao,
-      subsector: activePerson?.subsectorName ?? known?.subsetor?.nome ??
+      name: activePerson?.name ?? registeredPerson?.name ?? known?.nome ?? id,
+      formation: activePerson ? formationFor(activePerson) : registeredPerson ? formationFor(registeredPerson) : known?.formacao,
+      subsector: activePerson?.subsectorName ?? registeredPerson?.subsectorName ?? known?.subsetor?.nome ??
         sector?.subsectors.find((item) => item.id === activePerson?.subsectorId)?.name ?? '',
-      subsectorId: activePerson?.subsectorId ?? known?.subsetor?.id,
-      active: activePerson !== undefined,
+      subsectorId: activePerson?.subsectorId ?? registeredPerson?.subsectorId ?? known?.subsetor?.id,
+      active: known?.status !== undefined ? known.status === 'ativo' : registeredPerson?.status ?? activePerson !== undefined,
     }
   }
   const nurseOptions = availableProfessionals.filter((person) => formationFor(person) === 'enfermeiro')

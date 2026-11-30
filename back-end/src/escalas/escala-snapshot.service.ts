@@ -93,6 +93,7 @@ export class EscalaSnapshotService {
           nome: nomes.get(String(profissional.usuarioId)) ?? '',
           formacao: profissional.formacao,
           vinculo: profissional.tipoVinculo,
+          status: profissional.status,
         },
       ]),
     );
