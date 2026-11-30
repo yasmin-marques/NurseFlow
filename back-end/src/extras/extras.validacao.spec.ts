@@ -87,6 +87,20 @@ describe('ExtrasService — Validações de Elegibilidade, Disponibilidade, Desc
     await mongoose.connection.collection('plantoes').deleteMany({});
     await mongoose.connection.collection('profissionaisRelacionados').deleteMany({});
     await mongoose.connection.collection('configuracoes').deleteMany({});
+    await mongoose.connection.collection('escalas').deleteMany({});
+    // Os testes de elegibilidade abaixo cadastram extras em março/2027; o fluxo atual
+    // exige uma escala publicada antes de aceitar o cadastro validado.
+    await mongoose.connection.collection('escalas').insertOne({
+      _id: new Types.ObjectId(),
+      ano: 2027,
+      mes: 3,
+      status: 'publicada',
+      revisao: 1,
+      versaoPublicada: 1,
+      administradorId: new Types.ObjectId(),
+      dataCriacao: new Date(),
+      geracao: {},
+    });
   });
 
   async function criarConfiguracao(dados: Partial<Configuracao> & { chave: string }) {
@@ -560,6 +574,22 @@ describe('ExtrasService — Validações de Elegibilidade, Disponibilidade, Desc
     expect(extra.substitutoId.toString()).toBe(substituto._id.toString());
     expect(extra.setorId.toString()).toBe(setor._id.toString());
     expect(await service.contarEventos(extra._id)).toBe(1);
+  });
+
+  it('exige escala publicada antes de cadastrar um extra com validação ativada', async () => {
+    await mongoose.connection.collection('escalas').deleteMany({ ano: 2027, mes: 3 });
+    const setor = await criarSetor();
+    const substituto = await criarProfissional();
+
+    await expect(service.criar({
+      data: '2027-03-25',
+      opcao: ExtraOpcao.DOZE_DIA,
+      setorId: setor._id,
+      funcao: 'enfermeiro',
+      substitutoId: substituto._id,
+      motivo: 'reforco',
+      criadoPor: new Types.ObjectId(),
+    }, { validar: true })).rejects.toThrow(ConflictException);
   });
 
   // 15. Limite de extras para substituto CLT (maxExtrasClt)

@@ -415,8 +415,9 @@ export function ScaleShiftDialog({ scale, dayShifts, focusSectorId, initialDate,
                 return <li key={member.id}>
                   <PersonCard
                     name={info.name}
-                    detail={`${formationLabel(info.formation)}${info.formation === 'tecnico' && info.subsector ? ` · ${info.subsector}` : ''} · ${choice.label} · ${choice.hours}`}
-                    badges={member.leader ? [{ label: 'Chefe', tone: 'covered' }] : []}
+                    detail={`${formationLabel(info.formation)}${info.formation === 'tecnico' && info.subsector ? ` · ${info.subsector}` : ''}`}
+                    contextLabel={`Plantão ${choice.label}`}
+                    contextTag={member.leader ? 'Chefe' : undefined}
                     statusLabel={!info.active ? 'Inativo' : undefined}
                     statusTone="conflict"
                     action={<button type="button" onClick={() => removeProfessional(member.id)} disabled={saving} aria-label={`Remover ${info.name} do plantão`} className="rounded-md px-2 py-1 text-base text-text-muted hover:bg-neutral">×</button>}
