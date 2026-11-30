@@ -188,3 +188,11 @@ O sistema SHALL apresentar listagem e formulários de extras com feedback claro 
 #### Scenario: Ação concluída
 - **WHEN** a operação é confirmada pelo servidor
 - **THEN** a listagem e os indicadores exibem os dados atualizados sem exigir que a Coordenação saia da página
+
+### Requirement: Excluir extra aplicado a uma escala publicada
+O sistema MUST permitir à Coordenação excluir um extra já aplicado a uma escala publicada, publicando uma nova versão oficial sem ele e preservando as versões anteriores. Escalas finalizadas permanecem protegidas.
+
+#### Scenario: Excluir extra de cobertura
+- **WHEN** a Coordenação exclui um extra que substituiu um profissional em uma escala publicada
+- **THEN** o profissional coberto volta à vaga e a escala continua publicada em uma nova versão
+- **AND** a interface oferece somente a ação de excluir para esse extra

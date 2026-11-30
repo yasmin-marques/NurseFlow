@@ -102,10 +102,10 @@ function ExtraCard({
   const substitute =
     personName(extra.substitutoId) ?? "Profissional não informado";
   const covered = personName(extra.cobertoId);
-  // Só quem já está na escala oficial depende de revisão para ser alterado.
-  const locked =
-    extra.statusVinculo === "vinculado" &&
-    (extra.escalaStatus === "publicada" || extra.escalaStatus === "finalizada");
+  const linked = extra.statusVinculo === "vinculado";
+  // Na escala publicada resta excluir; na finalizada nada pode ser alterado.
+  const published = linked && extra.escalaStatus === "publicada";
+  const locked = linked && extra.escalaStatus === "finalizada";
   const bond =
     typeof extra.substitutoId === "object"
       ? extra.substitutoId.tipoVinculo?.toUpperCase()
@@ -176,25 +176,27 @@ function ExtraCard({
           ) : null}
           {locked ? (
             <p className="mb-2 text-right text-xs font-semibold text-danger">
-              Escala oficial: revisão autorizada necessária
+              Escala finalizada: o extra não pode ser alterado
             </p>
           ) : null}
           <div className="flex justify-end gap-2">
-            <button
-              type="button"
-              disabled={locked}
-              onClick={onEdit}
-              className="rounded-lg border border-border px-3 py-2.5 text-sm font-semibold hover:bg-neutral disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              Editar
-            </button>
+            {published ? null : (
+              <button
+                type="button"
+                disabled={locked}
+                onClick={onEdit}
+                className="rounded-lg border border-border px-3 py-2.5 text-sm font-semibold hover:bg-neutral disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                Editar
+              </button>
+            )}
             <button
               type="button"
               disabled={locked}
               onClick={onCancel}
               className="rounded-lg border border-danger/30 px-3 py-2.5 text-sm font-semibold text-danger hover:bg-error disabled:cursor-not-allowed disabled:opacity-50"
             >
-              Cancelar
+              {published ? "Excluir" : "Cancelar"}
             </button>
           </div>
         </div>
@@ -354,10 +356,14 @@ export function ExtrasPage() {
   };
   const confirmCancel = async (extra: ScheduledExtra) => {
     setPendingCancellation(null);
-    setToast("Cancelando extra…");
+    setToast("Removendo extra…");
     try {
       await cancelarExtra(extra.id, { revisaoEsperada: extra.revisao });
-      setToast("Extra cancelado com sucesso.");
+      setToast(
+        extra.escalaStatus === "publicada" && extra.statusVinculo === "vinculado"
+          ? "Extra excluído. A escala publicada foi restaurada."
+          : "Extra cancelado com sucesso.",
+      );
       setRetry((value) => value + 1);
     } catch (cause) {
       setToast(cause instanceof Error ? cause.message : "Não foi possível cancelar o extra.");
@@ -365,7 +371,11 @@ export function ExtrasPage() {
   };
   const requestCancel = (extra: ScheduledExtra) => {
     setPendingCancellation(extra);
-    setToast("Tem certeza que deseja cancelar este extra?");
+    setToast(
+      extra.escalaStatus === "publicada" && extra.statusVinculo === "vinculado"
+        ? "Excluir este extra? A escala voltará a como estava antes dele."
+        : "Tem certeza que deseja cancelar este extra?",
+    );
   };
   const hasFilters = Boolean(
     search || sectorId || reason || situation !== "programado",

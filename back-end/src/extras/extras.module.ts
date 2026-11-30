@@ -19,10 +19,12 @@ import { Configuracao, ConfiguracaoSchema } from '../configuracoes/configuracao.
 import { Usuario, UsuarioSchema } from '../usuarios/schemas/usuario.schema';
 import { ExtrasController } from './extras.controller';
 import { NotificacoesModule } from '../notificacoes/notificacoes.module';
+import { GoogleAgendaModule } from '../google-agenda/google-agenda.module';
 
 @Module({
   imports: [
     NotificacoesModule,
+    GoogleAgendaModule,
     MongooseModule.forFeature([
       { name: ExtraProgramado.name, schema: ExtraProgramadoSchema },
       { name: AuditoriaExtra.name, schema: AuditoriaExtraSchema },
