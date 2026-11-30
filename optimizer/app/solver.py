@@ -233,6 +233,8 @@ def resolver(problema: Problema) -> Solucao:
     # Índices de cobertura por setor, dia, turno, formação e subsetor (quando aplicável).
     cobertura_regular_de: dict[tuple[int, int, str, str, str | None], list[cp_model.IntVar]] = defaultdict(list)
     cobertura_fixa_de: dict[tuple[int, int, str, str, str | None], list[cp_model.IntVar]] = defaultdict(list)
+    # Quem pode cobrir cada grupo (setor, formação, subsetor).
+    profs_do_grupo: dict[tuple[int, str, str | None], set[int]] = defaultdict(set)
     for (pi, si, d, o), v in x.items():
         formacao = profs[pi].formacao
         setor = setores[si]
@@ -242,6 +244,7 @@ def resolver(problema: Problema) -> Solucao:
             else [None]
         )
         for subsetor_id in subsetores:
+            profs_do_grupo[(si, formacao, subsetor_id)].add(pi)
             for turno in cobre(o):
                 chave = (si, d, turno, formacao, subsetor_id)
                 if (pi, si, d, o) in fixas_por_chave:
@@ -336,6 +339,30 @@ def resolver(problema: Problema) -> Solucao:
         objetivo.append(peso_extra * (e24 + e12))
         extras_vars.append(e24 + e12 + p.extras_fora_escopo)
         contagens[pi] = (e24, e12, inferidos24, inferidos12)
+
+    # Corte redundante: os turnos exigidos de um grupo que passam da carga regular dos seus
+    # profissionais só podem vir de extras (no máximo 2 turnos por extra) ou ficar descobertos.
+    # Não elimina nenhuma solução válida; só permite ao solver provar o mínimo de extras antes.
+    demanda_do_grupo: dict[tuple[int, str, str | None], int] = defaultdict(int)
+    folgas_do_grupo: dict[tuple[int, str, str | None], list[cp_model.IntVar]] = defaultdict(list)
+    for si, d, turno, funcao, necessario, chave in alvos_cobertura:
+        if necessario > 0:
+            grupo = (si, chave[3], chave[4])
+            demanda_do_grupo[grupo] += necessario
+            folgas_do_grupo[grupo].append(folgas[(si, d, turno, funcao, chave[4])][0])
+    for indice, (grupo, demanda) in enumerate(demanda_do_grupo.items()):
+        membros = sorted(profs_do_grupo.get(grupo, ()))
+        turnos_regulares = sum(
+            2 * (profs[pi].carga_24h - profs[pi].plantoes_regulares24_fora_escopo)
+            + profs[pi].carga_12h - profs[pi].plantoes_regulares12_fora_escopo
+            for pi in membros
+        )
+        deficit = demanda - turnos_regulares
+        if deficit <= 0:
+            continue
+        extras_do_grupo = modelo.NewIntVar(0, 6 * n * len(membros), f"extras_grupo_{indice}")
+        modelo.Add(extras_do_grupo == sum(contagens[pi][0] + contagens[pi][1] for pi in membros))
+        modelo.Add(2 * extras_do_grupo + sum(folgas_do_grupo[grupo]) >= deficit)
 
     if extras_vars:
         maximo = modelo.NewIntVar(0, max([p.max_extras for p in profs] + [0]), "max_extras")
