@@ -545,12 +545,16 @@ export class EscalaGeracaoService {
         }
         const docs = [...agrupados.values()];
         const setorDia = (grupo: (typeof docs)[number]) => `${String(grupo.doc.setorId)}|${grupo.doc.data!.getTime()}`;
+        const setorEhInternamento = new Set(todosSetores
+          .filter((setor) => setor.nome.trim().toLocaleLowerCase('pt-BR') === 'internamento')
+          .map((setor) => setor.id));
         const enfermeiroDe = (grupo: (typeof docs)[number]) =>
           grupo.profissionais.find((membro) => porId.get(membro.id)!.formacao === Formacao.ENFERMEIRO)?.id;
-        // Chefia: em cada plantão de 24h; sem enfermeiro de 24h no setor/dia, o enfermeiro do 12h diurno.
-        const comChefe = new Set(docs.filter((grupo) => grupo.opcao === '24h' && enfermeiroDe(grupo)).map(setorDia));
+        // A liderança geral do plantão pertence apenas ao Internamento.
+        const gruposInternamento = docs.filter((grupo) => setorEhInternamento.has(String(grupo.doc.setorId)));
+        const comChefe = new Set(gruposInternamento.filter((grupo) => grupo.opcao === '24h' && enfermeiroDe(grupo)).map(setorDia));
         const chefes = new Map<(typeof docs)[number], string>();
-        for (const grupo of docs) {
+        for (const grupo of gruposInternamento) {
           const enfermeiro = enfermeiroDe(grupo);
           if (!enfermeiro) continue;
           if (grupo.opcao === '24h') chefes.set(grupo, enfermeiro);

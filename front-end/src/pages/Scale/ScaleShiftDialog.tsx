@@ -104,6 +104,7 @@ export function ScaleShiftDialog({ scale, dayShifts, focusSectorId, initialDate,
   }, [initialSectorId])
 
   const sector = sectors.find((item) => item.id === sectorId)
+  const leadershipAllowed = sector?.name.trim().toLocaleLowerCase('pt-BR') === 'internamento'
   const sectorShifts = shiftsOf(sectorId)
   const availableProfessionals = useMemo(
     () => professionals.filter((person): person is ProfessionalWithId =>
@@ -195,13 +196,14 @@ export function ScaleShiftDialog({ scale, dayShifts, focusSectorId, initialDate,
       })()
     : []
   const hasInactiveSelection = members.some((member) => !infoOf(member.id).active)
-  const leader = members.find((member) => member.leader)
+  const leader = leadershipAllowed ? members.find((member) => member.leader) : undefined
   const nursesOn = (option: ShiftOption) => nurseOptions.filter((person) => members.some((member) => member.id === person.id && member.option === option))
   const nurses24h = nursesOn('24h')
   const leaderOption: ShiftOption = nurses24h.length > 0 ? '24h' : '12d'
   const leaderCandidates = leaderOption === '24h' ? nurses24h : nursesOn('12d')
-  const missingLeader = (leaderCandidates.length > 0 && !leader) ||
+  const missingLeader = leadershipAllowed && ((leaderCandidates.length > 0 && !leader) ||
     members.some((member) => member.leader && member.option !== leaderOption)
+  )
   const emptied = emptiedShifts(sectorShifts, members)
   const changes = buildShiftChanges({
     sectorId,
@@ -209,6 +211,7 @@ export function ScaleShiftDialog({ scale, dayShifts, focusSectorId, initialDate,
     sectorShifts,
     members,
     formationOf: (id) => infoOf(id).formation ?? 'enfermeiro',
+    allowLeadership: leadershipAllowed,
   })
   const scope: ShiftEditScope = { setorId: sectorId, data: date, plantaoIds: sectorShifts.map((item) => item.id) }
   const validDate = date >= monthStart && date <= monthEnd
@@ -376,17 +379,13 @@ export function ScaleShiftDialog({ scale, dayShifts, focusSectorId, initialDate,
               {sectors.map((item) => <option key={item.id} value={item.id} disabled={!item.active}>{item.name}{item.active ? '' : ' (inativo)'}</option>)}
             </select>
           </label>
-          <label className="block space-y-1.5 text-[11px] font-semibold text-text">
-            Enfermeiro chefe (24h ou, sem ele, 12h diurno)
-            <select
-              value={leader?.id ?? ''}
-              onChange={(event) => setLeader(event.target.value)}
-              className="w-full rounded-xl border border-border bg-neutral px-2.5 py-2 text-xs font-normal"
-            >
-              <option value="">Sem enfermeiro chefe</option>
+          {leadershipAllowed ? <label className="block space-y-1.5 text-[11px] font-semibold text-text">
+            Chefe geral do plantão (Internamento)
+            <select value={leader?.id ?? ''} onChange={(event) => setLeader(event.target.value)} className="w-full rounded-xl border border-border bg-neutral px-2.5 py-2 text-xs font-normal">
+              <option value="">Sem chefe geral</option>
               {leaderCandidates.map((person) => <option key={person.id} value={person.id}>{person.name}</option>)}
             </select>
-          </label>
+          </label> : null}
         </fieldset>
 
         <section aria-label="Equipe do setor no dia" className="space-y-3">
@@ -555,7 +554,7 @@ export function ScaleShiftDialog({ scale, dayShifts, focusSectorId, initialDate,
           ) : null}
         </section>
 
-        {missingLeader ? <p role="alert" className="text-xs text-warning-text">Selecione o enfermeiro chefe: um enfermeiro de 24h ou, se não houver, o do 12h diurno.</p> : null}
+        {missingLeader ? <p role="alert" className="text-xs text-warning-text">Selecione o chefe geral do plantão no Internamento: um enfermeiro de 24h ou, se não houver, o do 12h diurno.</p> : null}
         {emptied.length > 0 ? <p role="alert" className="text-xs text-warning-text">Cada plantão existente precisa manter ao menos um profissional.</p> : null}
         {hasInactiveSelection ? <p role="alert" className="text-sm text-warning-text">Remova da equipe os profissionais que não estão ativos.</p> : null}
         {validationSummary ? <p role="status" className="rounded-xl border border-primary/20 bg-highlight p-3 text-xs text-primary">✓ &nbsp;{validationSummary}</p> : null}

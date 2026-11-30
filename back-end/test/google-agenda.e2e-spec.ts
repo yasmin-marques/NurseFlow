@@ -339,7 +339,7 @@ describe('Integração com o Google Agenda (e2e, API do Google simulada)', () =>
       const incluido = await http
         .post(`/escalas/${escalaId}/plantoes`)
         .set(auth(tokenCoord))
-        .send(corpoPlantao(atual.revisao, [{ profissionalId: String(pro.A), funcao: 'enfermeiro', lideranca: true }, { profissionalId: String(pro.B), funcao: 'tecnico' }]))
+        .send(corpoPlantao(atual.revisao, [{ profissionalId: String(pro.A), funcao: 'enfermeiro' }, { profissionalId: String(pro.B), funcao: 'tecnico' }]))
         .expect(201);
       const emRevisao = await http.post(`/escalas/${escalaId}/revisao`).set(auth(tokenCoord)).send({ revisaoEsperada: incluido.body.escala.revisao }).expect(200);
       const validada = await http.post(`/escalas/${escalaId}/validar`).set(auth(tokenCoord)).send({ revisaoEsperada: emRevisao.body.escala.revisao }).expect(200);
@@ -388,7 +388,7 @@ describe('Integração com o Google Agenda (e2e, API do Google simulada)', () =>
       const editada = await http
         .patch(`/escalas/${escalaId}/plantoes/${plantaoFluxo}`)
         .set(auth(tokenCoord))
-        .send(corpoPlantao(revisao.body.escala.revisao, [{ profissionalId: String(pro.C), funcao: 'enfermeiro', lideranca: true }, { profissionalId: String(pro.B), funcao: 'tecnico' }]))
+        .send(corpoPlantao(revisao.body.escala.revisao, [{ profissionalId: String(pro.C), funcao: 'enfermeiro' }, { profissionalId: String(pro.B), funcao: 'tecnico' }]))
         .expect(200);
       // Revisão aberta, ainda não publicada: sincronizar não pode refletir a edição.
       const semMudanca = await http.post('/integracoes/google-agenda/sincronizar').set(auth(tokenA)).expect(200);

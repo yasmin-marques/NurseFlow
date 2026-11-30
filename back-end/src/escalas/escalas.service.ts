@@ -979,6 +979,9 @@ export class EscalasService {
     const inicioMes = utcDate(escala.ano, escala.mes - 1, 1);
     const setor = await this.setores.findOne({ _id: dto.setorId, ativo: true }).session(session).lean().exec();
     if (!setor) throw new NotFoundException('Setor ativo não encontrado.');
+    if (lideres.length > 0 && setor.nome.trim().toLocaleLowerCase('pt-BR') !== 'internamento') {
+      throw new UnprocessableEntityException({ message: 'O chefe geral do plantão deve pertencer ao setor Internamento.' });
+    }
 
     const idsProfissionais = dto.equipe.map((item) => new Types.ObjectId(item.profissionalId));
     const profissionaisDocs = await this.profissionais.find({ _id: { $in: idsProfissionais } }).session(session).lean().exec();
@@ -1300,6 +1303,11 @@ export class EscalasService {
         .lean()
         .exec();
       if (setores.length !== idsSetores.length) throw new NotFoundException('Um ou mais setores ativos não foram encontrados.');
+      const setorPorId = new Map(setores.map((setor) => [String(setor._id), setor]));
+      if (preparadas.some((item) => item.dto.equipe.some((membro) => membro.lideranca) &&
+        setorPorId.get(String(item.setorId))?.nome.trim().toLocaleLowerCase('pt-BR') !== 'internamento')) {
+        throw new UnprocessableEntityException({ message: 'O chefe geral do plantão deve pertencer ao setor Internamento.' });
+      }
     }
     return preparadas;
   }
