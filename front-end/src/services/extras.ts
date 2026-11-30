@@ -8,6 +8,7 @@ export type ProfessionalBond = 'concursado' | 'clt' | 'rpa'
 
 export type ExtraPerson = {
   id?: string
+  _id?: string
   nome?: string
   email?: string
   coren?: string

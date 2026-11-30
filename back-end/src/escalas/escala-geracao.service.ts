@@ -229,6 +229,7 @@ export class EscalaGeracaoService {
     if (dto.setorIds !== undefined && existente) {
       await this.incluirAgendaProtegida(problema, existente._id, setoresDoEscopo, extrasDoMes);
     }
+    await this.incluirDescansoDoMesSeguinte(problema, ano, mes);
     const extrasFixos = extrasDoMes.filter((extra) => setoresDoEscopo.has(String(extra.setorId)));
     problema.alocacoes_fixas = extrasFixos.map((extra) => ({
       extra_id: String(extra._id),
@@ -543,12 +544,25 @@ export class EscalaGeracaoService {
           grupo.profissionais.push({ id: alocacao.profissional_id, ...(alocacao.extra_id ? { extraId: alocacao.extra_id } : {}) });
         }
         const docs = [...agrupados.values()];
+        const setorDia = (grupo: (typeof docs)[number]) => `${String(grupo.doc.setorId)}|${grupo.doc.data!.getTime()}`;
+        const enfermeiroDe = (grupo: (typeof docs)[number]) =>
+          grupo.profissionais.find((membro) => porId.get(membro.id)!.formacao === Formacao.ENFERMEIRO)?.id;
+        // Chefia: em cada plantão de 24h; sem enfermeiro de 24h no setor/dia, o enfermeiro do 12h diurno.
+        const comChefe = new Set(docs.filter((grupo) => grupo.opcao === '24h' && enfermeiroDe(grupo)).map(setorDia));
+        const chefes = new Map<(typeof docs)[number], string>();
+        for (const grupo of docs) {
+          const enfermeiro = enfermeiroDe(grupo);
+          if (!enfermeiro) continue;
+          if (grupo.opcao === '24h') chefes.set(grupo, enfermeiro);
+          else if (grupo.opcao === '12d' && !comChefe.has(setorDia(grupo))) {
+            chefes.set(grupo, enfermeiro);
+            comChefe.add(setorDia(grupo));
+          }
+        }
         if (docs.length > 0) {
           await this.plantoes.insertMany(docs.map((grupo) => grupo.doc), { session });
           const vinculos = docs.flatMap((grupo) => {
-              const chefe = grupo.opcao === '24h'
-                ? grupo.profissionais.find((membro) => porId.get(membro.id)!.formacao === Formacao.ENFERMEIRO)?.id
-                : undefined;
+              const chefe = chefes.get(grupo);
               return grupo.profissionais.map((membro) => ({
                 _id: new Types.ObjectId(),
                 plantaoId: grupo.doc._id,
@@ -674,12 +688,36 @@ export class EscalaGeracaoService {
     return new Map(lista.map((usuario) => [String(usuario._id), usuario.nome]));
   }
 
-  private async plantoesDoMesAnterior(ano: number, mes: number, inicioMes: Date): Promise<PlantaoAnterior[]> {
+  /** Bloqueia no fim do mês os horários que não deixam descanso até os plantões já escalados no mês seguinte. */
+  private async incluirDescansoDoMesSeguinte(problema: ProblemaOtimizacao, ano: number, mes: number): Promise<void> {
+    const seguinte = mes === 12 ? { ano: ano + 1, mes: 1 } : { ano, mes: mes + 1 };
+    const inicioSeguinte = utcDate(ano, mes, 1);
+    const plantoes = await this.plantoesDaEscalaEntre(seguinte, inicioSeguinte, new Date(inicioSeguinte.getTime() + 5 * MS_DIA));
+    const profissionalPorId = new Map(problema.profissionais.map((profissional) => [profissional.id, profissional]));
+    for (const plantao of plantoes) {
+      const profissional = profissionalPorId.get(plantao.profissionalId);
+      if (!profissional) continue;
+      // Horas contadas desde o dia 1 do mês gerado.
+      const inicio = (problema.dias_mes + plantao.data.getUTCDate() - 1) * 24 + Number(plantao.horarioInicio.slice(0, 2));
+      profissional.horarios_bloqueados.push({
+        inicio_horas: inicio,
+        fim_horas: inicio + plantao.duracaoHoras,
+        descanso_apos_horas: plantao.duracaoHoras >= 24 ? 72 : 36,
+        opcao: plantao.duracaoHoras >= 24 ? '24h' : plantao.horarioInicio === '07:00' ? '12d' : '12n',
+      });
+    }
+  }
+
+  private plantoesDoMesAnterior(ano: number, mes: number, inicioMes: Date): Promise<PlantaoAnterior[]> {
     const anterior = mes === 1 ? { ano: ano - 1, mes: 12 } : { ano, mes: mes - 1 };
-    const escala = await this.escalas.findOne(anterior, { _id: 1 }).lean().exec();
+    return this.plantoesDaEscalaEntre(anterior, new Date(inicioMes.getTime() - 5 * MS_DIA), inicioMes);
+  }
+
+  private async plantoesDaEscalaEntre(periodo: { ano: number; mes: number }, de: Date, ate: Date): Promise<PlantaoAnterior[]> {
+    const escala = await this.escalas.findOne({ ...periodo, status: { $ne: StatusEscala.EXCLUIDA } }, { _id: 1 }).lean().exec();
     if (!escala) return [];
     const plantoes = await this.plantoes
-      .find({ escalaId: escala._id, data: { $gte: new Date(inicioMes.getTime() - 5 * MS_DIA), $lt: inicioMes } })
+      .find({ escalaId: escala._id, data: { $gte: de, $lt: ate } })
       .lean()
       .exec();
     if (plantoes.length === 0) return [];

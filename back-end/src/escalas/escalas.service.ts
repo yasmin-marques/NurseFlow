@@ -31,6 +31,7 @@ import {
   type PendenciaCobertura,
   type ResumoCobertura,
   limiteExtrasMensal,
+  origemDaAlocacao,
   resumirCobertura,
   validarAlocacoesPlantao,
 } from './regras-plantao';
@@ -645,7 +646,7 @@ export class EscalasService {
         data: plantao.data,
         horarioInicio: plantao.horarioInicio,
         duracaoHoras: plantao.duracaoHoras,
-        tipo: plantao.tipo,
+        ...origemDaAlocacao(vinculo, plantao.tipo),
       }];
     });
     const inicioMes = utcDate(escala.ano, escala.mes - 1, 1);
@@ -674,6 +675,7 @@ export class EscalasService {
       anteriores: await this.plantoesDosMesesAdjacentes(escala.ano, escala.mes, inicioMes, session),
       existentes: [],
       candidatas: alocacoes,
+      aceitarEmergencias: true,
     });
     if (erros.length > 0) throw new UnprocessableEntityException({ message: 'A escala contém conflitos bloqueantes.', erros });
     return this.atualizarPendenciasCobertura(escala, session);
@@ -757,6 +759,10 @@ export class EscalasService {
         throw new UnprocessableEntityException({ message: 'O lote de plantões viola regras da escala.', erros: errosBloqueantes });
       }
       await this.exigirReconhecimentoCobertura(escala, preparadas, session);
+      const forcados = erros.filter(conflitoEmergencialPodeSerForcado);
+      const emEmergencia = dto.forcarConflitos && forcados.length > 0
+        ? await this.profissionaisCitados(preparadas.flatMap((item) => item.dto.equipe.map((membro) => membro.profissionalId)), forcados, session)
+        : new Set<string>();
 
       for (const item of preparadas) {
         if (item.novo) {
@@ -793,19 +799,9 @@ export class EscalasService {
             { session },
           );
           if (atualizada.matchedCount !== 1) throw new ConflictException('Um plantão do lote foi alterado por outra operação.');
-          await this.relacionados.deleteMany({ plantaoId: item.plantaoId }, { session });
         }
 
-        await this.relacionados.insertMany(
-          item.dto.equipe.map((profissional) => ({
-            plantaoId: item.plantaoId,
-            profissionalId: new Types.ObjectId(profissional.profissionalId),
-            funcao: profissional.funcao,
-            lideranca: profissional.lideranca ?? false,
-            origemCobertura: profissional.origemCobertura ?? OrigemCobertura.REGULAR,
-          })),
-          { session },
-        );
+        await this.substituirEquipe(item.plantaoId, item.dto.equipe, session, emEmergencia);
       }
 
       await this.registrarEdicaoLote(escala, usuario, preparadas, session);
@@ -850,21 +846,62 @@ export class EscalasService {
         },
         { session },
       );
-      await this.relacionados.deleteMany({ plantaoId: plantao._id }, { session });
-      await this.relacionados.insertMany(
-        dto.equipe.map((item) => ({
-          plantaoId: plantao._id,
-          profissionalId: new Types.ObjectId(item.profissionalId),
-          funcao: item.funcao,
-          lideranca: item.lideranca ?? false,
-          origemCobertura: item.origemCobertura ?? OrigemCobertura.REGULAR,
-        })),
-        { session },
-      );
+      await this.substituirEquipe(plantao._id, dto.equipe, session);
       await this.registrarEdicao(escala, usuario, 'plantao_editado', plantao._id, session, dto.coberturaReconhecida);
       await this.atualizarPendenciasCobertura(escala, session);
     });
     return this.obter(escalaId);
+  }
+
+  /** Regrava a equipe preservando a identidade de quem permanece (extra programado e emergência confirmada). */
+  private async substituirEquipe(
+    plantaoId: Types.ObjectId,
+    equipe: PlantaoDto['equipe'],
+    session: ClientSession,
+    emEmergencia: ReadonlySet<string> = new Set(),
+  ): Promise<void> {
+    const atuais = await this.relacionados.find({ plantaoId }).session(session).lean().exec();
+    const atualPorProfissional = new Map(atuais.map((item) => [String(item.profissionalId), item]));
+    const mantidos = new Set(equipe.map((item) => item.profissionalId));
+    const extrasRetirados = atuais.flatMap((item) =>
+      item.extraProgramadoId && !mantidos.has(String(item.profissionalId)) ? [item.extraProgramadoId] : [],
+    );
+    await this.relacionados.deleteMany({ plantaoId }, { session });
+    await this.relacionados.insertMany(
+      equipe.map((item) => {
+        const atual = atualPorProfissional.get(item.profissionalId);
+        return {
+          ...(atual ? { _id: atual._id } : {}),
+          plantaoId,
+          profissionalId: new Types.ObjectId(item.profissionalId),
+          funcao: item.funcao,
+          lideranca: item.lideranca ?? false,
+          origemCobertura: item.origemCobertura ?? OrigemCobertura.REGULAR,
+          ...(atual?.extraProgramadoId ? { extraProgramadoId: atual.extraProgramadoId } : {}),
+          emergencia: atual?.emergencia === true || emEmergencia.has(item.profissionalId),
+        };
+      }),
+      { session },
+    );
+    // Quem saiu da escala deixa o extra programado pendente, para poder ser aplicado de novo ou cancelado.
+    if (extrasRetirados.length > 0) {
+      await this.extrasProgramados.updateMany(
+        { _id: { $in: extrasRetirados } },
+        { $set: { plantaoId: null, plantaoProfissionalId: null }, $inc: { revisao: 1 } },
+        { session },
+      );
+    }
+  }
+
+  private async profissionaisCitados(ids: string[], erros: string[], session: ClientSession): Promise<Set<string>> {
+    const docs = await this.profissionais.find({ _id: { $in: ids.map((id) => new Types.ObjectId(id)) } }).session(session).lean().exec();
+    const nomes = await this.nomesDosUsuarios(docs.map((item) => item.usuarioId), session);
+    return new Set(
+      docs.flatMap((item) => {
+        const nome = nomes.get(String(item.usuarioId)) ?? String(item._id);
+        return erros.some((erro) => erro.startsWith(`${nome} `)) ? [String(item._id)] : [];
+      }),
+    );
   }
 
   private async exigirReconhecimentoCobertura(
@@ -903,8 +940,8 @@ export class EscalasService {
         message: 'O plantão pode ter somente um enfermeiro chefe, que deve fazer parte da equipe.',
       });
     }
-    if (lideres.length > 0 && dto.opcao !== '24h') {
-      throw new UnprocessableEntityException({ message: 'O enfermeiro chefe deve ser um enfermeiro de plantão de 24h.' });
+    if (lideres.length > 0 && dto.opcao === '12n') {
+      throw new UnprocessableEntityException({ message: 'O enfermeiro chefe deve ser um enfermeiro de plantão de 24h ou de 12h diurno.' });
     }
     if (!dto.data.startsWith(`${escala.ano}-${String(escala.mes).padStart(2, '0')}-`)) {
       throw new UnprocessableEntityException({ message: 'A data do plantão deve pertencer ao período da escala.' });
@@ -971,7 +1008,7 @@ export class EscalasService {
         data: plantaoAtual.data,
         horarioInicio: plantaoAtual.horarioInicio,
         duracaoHoras: plantaoAtual.duracaoHoras,
-        tipo: plantaoAtual.tipo,
+        ...origemDaAlocacao(vinculo, plantaoAtual.tipo),
       }];
     });
 
@@ -1040,6 +1077,8 @@ export class EscalasService {
       horarioInicio: string;
       duracaoHoras: number;
       tipo: TipoPlantao;
+      extraProgramado?: boolean;
+      emergencia?: boolean;
     }[] = [];
     const alocacoesAntes: typeof alocacoesOrigem = [];
     for (const plantao of plantoes) {
@@ -1053,7 +1092,7 @@ export class EscalasService {
           data: plantao.data,
           horarioInicio: plantao.horarioInicio,
           duracaoHoras: plantao.duracaoHoras,
-          tipo: plantao.tipo,
+          ...origemDaAlocacao(vinculo, plantao.tipo),
         });
       }
       if (alteracao) {
@@ -1064,7 +1103,10 @@ export class EscalasService {
             data: alteracao.data,
             horarioInicio: alteracao.horarioInicio,
             duracaoHoras: alteracao.duracaoHoras,
-            tipo: alteracao.dto.tipo,
+            ...origemDaAlocacao(
+              vinculosOriginais.find((item) => String(item.profissionalId) === profissional.profissionalId) ?? {},
+              alteracao.dto.tipo,
+            ),
           });
         }
         continue;
@@ -1076,7 +1118,7 @@ export class EscalasService {
           data: plantao.data,
           horarioInicio: plantao.horarioInicio,
           duracaoHoras: plantao.duracaoHoras,
-          tipo: plantao.tipo,
+          ...origemDaAlocacao(vinculo, plantao.tipo),
         });
       }
     }
@@ -1198,8 +1240,8 @@ export class EscalasService {
           message: 'O plantão pode ter somente um enfermeiro chefe, que deve fazer parte da equipe.',
         });
       }
-      if (lideres.length > 0 && dto.opcao !== '24h') {
-        throw new UnprocessableEntityException({ message: 'O enfermeiro chefe deve ser um enfermeiro de plantão de 24h.' });
+      if (lideres.length > 0 && dto.opcao === '12n') {
+        throw new UnprocessableEntityException({ message: 'O enfermeiro chefe deve ser um enfermeiro de plantão de 24h ou de 12h diurno.' });
       }
       if (!dto.data.startsWith(`${escala.ano}-${String(escala.mes).padStart(2, '0')}-`)) {
         throw new UnprocessableEntityException({ message: 'A data do plantão deve pertencer ao período da escala.' });
@@ -1351,7 +1393,7 @@ export class EscalasService {
         data: plantao.data,
         horarioInicio: plantao.horarioInicio,
         duracaoHoras: plantao.duracaoHoras,
-        tipo: plantao.tipo,
+        ...origemDaAlocacao(vinculo, plantao.tipo),
         setorId: String(plantao.setorId),
       }];
     });
@@ -1636,7 +1678,7 @@ export class EscalasService {
     const anterior = mes === 1 ? { ano: ano - 1, mes: 12 } : { ano, mes: mes - 1 };
     const seguinte = mes === 12 ? { ano: ano + 1, mes: 1 } : { ano, mes: mes + 1 };
     const periodos = [anterior, seguinte].filter((periodo) => periodo.ano >= 1 && periodo.ano <= 9999);
-    const consultaEscala = this.escalas.find({ $or: periodos }, { _id: 1 });
+    const consultaEscala = this.escalas.find({ $or: periodos, status: { $ne: StatusEscala.EXCLUIDA } }, { _id: 1 });
     if (session) consultaEscala.session(session);
     const escalas = await consultaEscala.lean().exec();
     if (!escalas.length) return [];
@@ -1657,7 +1699,8 @@ export class EscalasService {
     const porPlantao = new Map(plantoes.map((p) => [String(p._id), p]));
     return vinculos.map((v) => {
       const p = porPlantao.get(String(v.plantaoId))!;
-      return { profissionalId: String(v.profissionalId), data: p.data, horarioInicio: p.horarioInicio, duracaoHoras: p.duracaoHoras };
+      const { extraProgramado, emergencia } = origemDaAlocacao(v, p.tipo);
+      return { profissionalId: String(v.profissionalId), data: p.data, horarioInicio: p.horarioInicio, duracaoHoras: p.duracaoHoras, extraProgramado, emergencia };
     });
   }
 

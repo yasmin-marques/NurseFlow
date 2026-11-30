@@ -546,7 +546,7 @@ describe('Geração automática de escalas (e2e)', () => {
       const lider12h = await http
         .post(`/escalas/${escalaId}/plantoes`)
         .set(auth(tokenCoord))
-        .send({ ...corpo, equipe: [{ profissionalId: idEnf, funcao: 'enfermeiro', lideranca: true }] })
+        .send({ ...corpo, opcao: '12n', equipe: [{ profissionalId: idEnf, funcao: 'enfermeiro', lideranca: true }] })
         .expect(422);
       expect(lider12h.body.message).toMatch(/plantão de 24h/i);
 

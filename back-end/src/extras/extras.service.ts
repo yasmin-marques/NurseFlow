@@ -216,7 +216,7 @@ export class ExtrasService {
     const escala = await this.escalaModel.findOne({
       ano,
       mes,
-      status: { $in: [StatusEscala.PUBLICADA, StatusEscala.FINALIZADA] },
+      status: { $ne: StatusEscala.EXCLUIDA },
       versaoPublicada: { $gte: 1 },
     }).lean().exec();
     if (!escala) return { itens: [] };
@@ -404,6 +404,72 @@ export class ExtrasService {
     );
   }
 
+  /** Desfaz a aplicação do extra: devolve a vaga a quem foi coberto ou remove a alocação criada. */
+  private async retirarDaEscala(extra: ExtraProgramadoDocument, session: ClientSession): Promise<void> {
+    if (!extra.plantaoProfissionalId) return;
+    if (extra.cobertoId && extra.plantaoId) {
+      const plantao = await this.plantaoModel.findById(extra.plantaoId).session(session).lean().exec();
+      const cobertoJaEscalado = await this.plantaoProfissionalModel
+        .exists({ plantaoId: extra.plantaoId, profissionalId: extra.cobertoId })
+        .session(session);
+      if (plantao?.tipo === TipoPlantao.REGULAR && !cobertoJaEscalado) {
+        const devolvido = await this.plantaoProfissionalModel.updateOne(
+          { _id: extra.plantaoProfissionalId },
+          { $set: { profissionalId: extra.cobertoId, origemCobertura: OrigemCobertura.REGULAR, extraProgramadoId: null } },
+          { session },
+        );
+        if (devolvido.matchedCount === 1) return;
+      }
+    }
+    await this.plantaoProfissionalModel.deleteOne({ _id: extra.plantaoProfissionalId }, { session });
+    if (!extra.plantaoId) return;
+    const restantes = await this.plantaoProfissionalModel.countDocuments({ plantaoId: extra.plantaoId }).session(session).exec();
+    if (restantes === 0) {
+      await this.plantaoModel.deleteOne({ _id: extra.plantaoId, tipo: TipoPlantao.EXTRA }, { session });
+    }
+  }
+
+  /** Se a revisão voltou a ter exatamente o conteúdo oficial, a escala retorna a publicada. */
+  private async retornarAPublicadaSemAlteracoes(escalaId: Types.ObjectId, session: ClientSession): Promise<void> {
+    const escala = await this.escalaModel.findById(escalaId).session(session).lean().exec();
+    if (!escala || escala.status !== StatusEscala.EM_REVISAO || !(escala.versaoPublicada >= 1)) return;
+    const versao = await this.versaoEscalaModel.findOne({ escalaId }).sort({ numero: -1 }).session(session).lean().exec();
+    const snapshot = versao?.snapshot as {
+      escala?: { geracao?: Record<string, unknown> };
+      plantoes?: object[];
+      profissionaisRelacionados?: object[];
+    } | undefined;
+    if (!snapshot?.plantoes || !snapshot.profissionaisRelacionados) return;
+    const plantoes = await this.plantaoModel.find({ escalaId }).session(session).lean().exec();
+    const vinculos = await this.plantaoProfissionalModel
+      .find({ plantaoId: { $in: plantoes.map((item) => item._id) } })
+      .session(session)
+      .lean()
+      .exec();
+    const retrato = (listaPlantoes: object[], listaVinculos: object[]) => {
+      const doPlantao = (listaPlantoes as (Plantao & { _id: unknown })[]).map((item) =>
+        [item._id, item.setorId, new Date(item.data).toISOString(), item.horarioInicio, item.duracaoHoras, item.tipo].map(String).join('|'),
+      );
+      const daEquipe = (listaVinculos as (PlantaoProfissional & { _id: unknown })[]).map((item) =>
+        [item._id, item.plantaoId, item.profissionalId, item.funcao, Boolean(item.lideranca)].map(String).join('|'),
+      );
+      return JSON.stringify([doPlantao.sort(), daEquipe.sort()]);
+    };
+    if (retrato(plantoes, vinculos) !== retrato(snapshot.plantoes, snapshot.profissionaisRelacionados)) return;
+    await this.escalaModel.updateOne(
+      { _id: escalaId },
+      {
+        $set: {
+          status: StatusEscala.PUBLICADA,
+          ...(snapshot.escala?.geracao ? { geracao: snapshot.escala.geracao } : {}),
+        },
+        $unset: { validacao: 1 },
+        $inc: { revisao: 1 },
+      },
+      { session },
+    );
+  }
+
   private async executarConciliacao(
     extra: ExtraProgramadoDocument,
     escala: Escala & { _id: Types.ObjectId },
@@ -457,18 +523,7 @@ export class ExtrasService {
       }
     }
 
-    if (extra.plantaoProfissionalId) {
-      await this.plantaoProfissionalModel.deleteOne({ _id: extra.plantaoProfissionalId }, { session });
-      if (extra.plantaoId) {
-        const restantes = await this.plantaoProfissionalModel
-          .countDocuments({ plantaoId: extra.plantaoId })
-          .session(session)
-          .exec();
-        if (restantes === 0) {
-          await this.plantaoModel.deleteOne({ _id: extra.plantaoId, tipo: TipoPlantao.EXTRA }, { session });
-        }
-      }
-    }
+    await this.retirarDaEscala(extra, session);
 
     const dataPlantao = new Date(`${extra.data}T00:00:00.000Z`);
     const horarioInicio = extra.opcao === ExtraOpcao.DOZE_NOITE ? '19:00' : '07:00';
@@ -1328,9 +1383,10 @@ export class ExtrasService {
       if (atual.escalaId) {
         const escala = await this.escalaModel.findById(atual.escalaId).session(session).exec();
         if (escala) {
-          this.verificarEscalaEditavel(escala);
-
+          // Um extra ainda não aplicado não altera a escala e pode ser editado mesmo com ela publicada.
           if (atual.plantaoProfissionalId) {
+            this.verificarEscalaEditavel(escala);
+
             const novaData = dto.data ?? atual.data;
             const novaOpcao = dto.opcao ?? atual.opcao;
             const novoSetorId = (setorId ?? atual.setorId) as Types.ObjectId;
@@ -1343,16 +1399,7 @@ export class ExtrasService {
               String(novoSetorId) !== String(atual.setorId);
 
             if (mudouSlot) {
-              await this.plantaoProfissionalModel.deleteOne({ _id: atual.plantaoProfissionalId }, { session });
-              if (atual.plantaoId) {
-                const restantes = await this.plantaoProfissionalModel
-                  .countDocuments({ plantaoId: atual.plantaoId })
-                  .session(session)
-                  .exec();
-                if (restantes === 0) {
-                  await this.plantaoModel.deleteOne({ _id: atual.plantaoId, tipo: TipoPlantao.EXTRA }, { session });
-                }
-              }
+              await this.retirarDaEscala(atual, session);
 
               const [anoNovaData, mesNovaData] = novaData.split('-').map(Number);
               if (escala.ano === anoNovaData && escala.mes === mesNovaData) {
@@ -1505,28 +1552,16 @@ export class ExtrasService {
 
       if (atual.escalaId) {
         const escala = await this.escalaModel.findById(atual.escalaId).session(session).exec();
-        if (escala) {
+        if (escala && atual.plantaoProfissionalId) {
           this.verificarEscalaEditavel(escala);
-
-          if (atual.plantaoProfissionalId) {
-            await this.plantaoProfissionalModel.deleteOne({ _id: atual.plantaoProfissionalId }, { session });
-            if (atual.plantaoId) {
-              const restantes = await this.plantaoProfissionalModel
-                .countDocuments({ plantaoId: atual.plantaoId })
-                .session(session)
-                .exec();
-              if (restantes === 0) {
-                await this.plantaoModel.deleteOne({ _id: atual.plantaoId, tipo: TipoPlantao.EXTRA }, { session });
-              }
-            }
-          }
-
+          await this.retirarDaEscala(atual, session);
           await this.escalaModel.updateOne(
             { _id: escala._id },
             { $unset: { validacao: 1 }, $inc: { revisao: 1 } },
             { session },
           );
           await this.atualizarPendenciasEscala(escala._id, session);
+          await this.retornarAPublicadaSemAlteracoes(escala._id, session);
         }
       }
 
@@ -1635,28 +1670,16 @@ export class ExtrasService {
 
       if (extra.escalaId) {
         const escala = await this.escalaModel.findById(extra.escalaId).session(session).exec();
-        if (escala) {
+        if (escala && extra.plantaoProfissionalId) {
           this.verificarEscalaEditavel(escala);
-
-          if (extra.plantaoProfissionalId) {
-            await this.plantaoProfissionalModel.deleteOne({ _id: extra.plantaoProfissionalId }, { session });
-            if (extra.plantaoId) {
-              const restantes = await this.plantaoProfissionalModel
-                .countDocuments({ plantaoId: extra.plantaoId })
-                .session(session)
-                .exec();
-              if (restantes === 0) {
-                await this.plantaoModel.deleteOne({ _id: extra.plantaoId, tipo: TipoPlantao.EXTRA }, { session });
-              }
-            }
-          }
-
+          await this.retirarDaEscala(extra, session);
           await this.escalaModel.updateOne(
             { _id: escala._id },
             { $unset: { validacao: 1 }, $inc: { revisao: 1 } },
             { session },
           );
           await this.atualizarPendenciasEscala(escala._id, session);
+          await this.retornarAPublicadaSemAlteracoes(escala._id, session);
         }
       }
 

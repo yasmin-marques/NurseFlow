@@ -146,17 +146,17 @@ A interface SHALL permitir editar, em um único modal lateral por dia, a equipe 
 
 #### Scenario: Coordenação edita um plantão
 - **WHEN** a Coordenação seleciona "Editar" ao lado de um dia
-- **THEN** abre o modal lateral "Editar plantões · 8 de junho" com o seletor de "Setor" e o campo "Enfermeiro chefe (plantão 24h)"
+- **THEN** abre o modal lateral "Editar plantões · 8 de junho" com o seletor de "Setor" e o campo "Enfermeiro chefe (24h ou, sem ele, 12h diurno)"
 - **AND** lista todos os profissionais do setor naquele dia, cada um com o seu plantão, com cartões removíveis e a ação "Adicionar técnico ao setor"
 - **AND** identifica visualmente o enfermeiro-chefe sem confundi-lo com os demais membros da equipe
 - **AND** oferece "Cancelar", "Validar conflitos" e "Aplicar e salvar"
 - **AND** o botão de edição existe uma única vez por dia, e não por plantão
 
-#### Scenario: Enfermeiro-chefe é uma marca do plantão de 24 horas
+#### Scenario: Escolha do enfermeiro-chefe
 - **WHEN** a Coordenação escolhe o enfermeiro-chefe
-- **THEN** a lista oferece somente enfermeiros que já estão escalados em plantão de 24 horas naquele dia e setor
+- **THEN** a lista oferece os enfermeiros escalados em plantão de 24 horas naquele dia e setor ou, se não houver, os do 12 horas diurno
 - **AND** a escolha apenas marca a liderança, sem criar plantão nem alterar a equipe
-- **AND** plantões de 12 horas não possuem enfermeiro-chefe
+- **AND** plantões de 12 horas noturnos não possuem enfermeiro-chefe
 - **AND** o enfermeiro-chefe também é contado e listado entre os enfermeiros em campo
 
 #### Scenario: Coordenação adiciona um profissional ao plantão
@@ -272,7 +272,7 @@ A interface SHALL permitir substituir explicitamente uma escala validada cuja ve
 - **AND** mantém visível o conteúdo oficial sem iniciar nova geração
 
 ### Requirement: A revisão do plantão identifica o enfermeiro-chefe
-A interface SHALL apresentar o enfermeiro-chefe dos plantões de 24 horas na revisão por data e turno, distinguindo-o dos demais profissionais e indicando sua ausência quando não houver liderança registrada. Plantões de 12 horas não possuem enfermeiro-chefe.
+A interface SHALL apresentar o enfermeiro-chefe dos plantões de 24 horas na revisão por data e turno, distinguindo-o dos demais profissionais e indicando sua ausência quando não houver liderança registrada. Plantões de 12 horas só exibem enfermeiro-chefe quando há liderança registrada no diurno.
 
 #### Scenario: Plantão de 24 horas possui enfermeiro-chefe
 - **WHEN** a Coordenação consulta a revisão de um plantão de 24 horas que possui profissional marcado como liderança
@@ -283,8 +283,8 @@ A interface SHALL apresentar o enfermeiro-chefe dos plantões de 24 horas na rev
 - **WHEN** a Coordenação consulta a revisão de um plantão de 24 horas sem liderança registrada
 - **THEN** a revisão informa explicitamente "Nenhum enfermeiro chefe escalado" e não atribui liderança a outro profissional
 
-#### Scenario: Plantão de 12 horas
-- **WHEN** a Coordenação consulta a revisão de um plantão de 12 horas
+#### Scenario: Plantão de 12 horas sem liderança
+- **WHEN** a Coordenação consulta a revisão de um plantão de 12 horas sem liderança registrada
 - **THEN** a revisão não exibe linha de enfermeiro-chefe
 
 ### Requirement: A criação manual apresenta o turno e a cobertura mínima
@@ -297,7 +297,7 @@ A interface SHALL permitir configurar o turno da equipe na criação manual e ap
 
 #### Scenario: Coordenação cria plantão manualmente
 - **WHEN** a Coordenação inicia a criação manual de um plantão
-- **THEN** pode selecionar setor, data, "24 horas", "Diurno" ou "Noturno", e profissionais cadastrados; o enfermeiro-chefe só pode ser indicado em plantão de 24 horas
+- **THEN** pode selecionar setor, data, "24 horas", "Diurno" ou "Noturno", e profissionais cadastrados; o enfermeiro-chefe só pode ser indicado em plantão de 24 horas ou de 12 horas diurno
 - **AND** a escolha do turno aplica-se ao plantão e a todos os profissionais nele alocados
 - **AND** a validação apresenta os quantitativos mínimos configurados para o setor, turno e funções, com as quantidades alocadas e vagas restantes
 

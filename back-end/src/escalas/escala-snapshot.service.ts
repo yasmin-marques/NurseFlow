@@ -112,7 +112,10 @@ export class EscalaSnapshotService {
       const equipe = vinculos.filter((vinculo) =>
         String(vinculo.plantaoId) === String(plantao._id) && vinculo.funcao === 'enfermeiro',
       );
-      const chefe = equipe.find((vinculo) => vinculo.lideranca) ?? equipe[0];
+      const lider = equipe.find((vinculo) => vinculo.lideranca);
+      // Sem liderança marcada, o primeiro enfermeiro serve de referência, mas nunca substitui um chefe.
+      if (!lider && chefePorData.has(isoDia(plantao.data))) continue;
+      const chefe = lider ?? equipe[0];
       const profissional = chefe ? profissionalPorId.get(String(chefe.profissionalId)) : undefined;
       if (profissional) chefePorData.set(isoDia(plantao.data), { id: profissional.id, nome: profissional.nome });
     }

@@ -13,7 +13,8 @@ O sistema MUST permitir à Coordenação criar uma escala para um mês e ano sem
 
 - **WHEN** a Coordenação informa período, setores ativos e turnos a considerar e solicita a geração
 - **THEN** o sistema usa as configurações, profissionais ativos, disponibilidades, restrições, cargas e quantitativos mínimos aplicáveis e salva o resultado como rascunho
-- **AND** em cada plantão de 24 horas, marca um enfermeiro da equipe como enfermeiro-chefe; plantões de 12 horas não têm chefe
+- **AND** em cada plantão de 24 horas, marca um enfermeiro da equipe como enfermeiro-chefe; quando o setor não tem enfermeiro de 24 horas no dia, o enfermeiro do plantão de 12 horas diurno é o enfermeiro-chefe
+- **AND** aloca enfermeiros em 12 horas sempre em dupla no mesmo setor e dia, um no diurno e outro no noturno, preservando extras já programados
 
 #### Scenario: Impedir duplicidade de período
 
@@ -210,7 +211,7 @@ O sistema MUST apresentar a escala em rascunho para revisão antes da publicaç�
 
 ### Requirement: Editar plantão de rascunho
 
-O sistema MUST permitir à Coordenação alterar data, turno/duração, setor, enfermeiro-chefe (somente em plantão de 24 horas) e equipe de um plantão em escala não publicada.
+O sistema MUST permitir à Coordenação alterar data, turno/duração, setor, enfermeiro-chefe (somente em plantão de 24 horas ou de 12 horas diurno) e equipe de um plantão em escala não publicada.
 
 #### Scenario: Aplicar alteração válida
 
@@ -218,8 +219,8 @@ O sistema MUST permitir à Coordenação alterar data, turno/duração, setor, e
 - **THEN** o sistema salva a alteração, atualiza os dados derivados da escala e registra quem e quando alterou
 - **AND** recalcula as pendências de cobertura segundo os quantitativos mínimos configurados para os setores, turnos e funções afetados
 
-#### Scenario: Rejeitar enfermeiro-chefe fora do plantão de 24 horas
-- **WHEN** uma alteração indica liderança em plantão de 12 horas, ou mais de um chefe, ou um chefe que não seja enfermeiro da equipe
+#### Scenario: Rejeitar enfermeiro-chefe em plantão noturno
+- **WHEN** uma alteração indica liderança em plantão de 12 horas noturno, ou mais de um chefe, ou um chefe que não seja enfermeiro da equipe
 - **THEN** o sistema rejeita a alteração com mensagem clara e mantém os dados persistidos anteriores
 
 #### Scenario: Validar apenas a equipe editada

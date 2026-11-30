@@ -58,6 +58,8 @@ export interface PlantaoAnterior {
   data: Date;
   horarioInicio: string;
   duracaoHoras: number;
+  extraProgramado?: boolean;
+  emergencia?: boolean;
 }
 
 export interface Mensagem {
