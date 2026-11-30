@@ -44,14 +44,14 @@ describe('montarEvento', () => {
     const evento = montarEvento({ ...base, lideranca: true, tipo: 'extra', observacao: 'segredo' } as PlantaoParaEvento);
     const texto = JSON.stringify(evento.corpo);
     expect(texto).not.toContain('segredo');
-    expect(texto).toContain('(Chefe)');
+    expect(texto).toContain('(chefia)');
     expect(texto).toContain('Tipo de plantão: Extra');
   });
 
   it('descreve setor, subsetor, tipo e função, nessa ordem', () => {
     const evento = montarEvento({ ...base, subsetorNome: 'Isolamento', funcao: 'tecnico' });
     expect(evento.corpo.description).toBe(
-      'Setor: UTI\nSubsetor: Isolamento\nTipo de plantão: Regular\nFunção: Técnico\n\nCriado pelo NurseFlow.',
+      'Setor: UTI\nSubsetor: Isolamento\nTipo de plantão: Regular\nFunção: Técnico\n\nCriado pelo NurseFlow. Alterações devem ser feitas no NurseFlow.',
     );
   });
 

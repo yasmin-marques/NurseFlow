@@ -82,6 +82,33 @@ describe('ScaleShiftDialog technician search', () => {
 })
 
 describe('ScaleShiftDialog day team', () => {
+  it('keeps the chief label with the shift badge below the formation', async () => {
+    const shiftWithLeader: ScheduledShift = {
+      ...shift,
+      profissionais: shift.profissionais.map((person) => ({ ...person, lideranca: person.id === 'nurse-1' })),
+    }
+    render(
+      <ScaleShiftDialog
+        scale={{
+          escala: { id: 'scale-1', ano: 2026, mes: 6, status: 'em_revisao', revisao: 2, validacao: null, administradorId: 'admin-1', dataCriacao: '2026-06-01T00:00:00.000Z' },
+          resumo: { plantoes: 1 }, cobertura: null, configuracaoUtilizada: null, escopo: null,
+          plantoes: [shiftWithLeader], pendencias: [], conflitos: [], avisos: [], cargas: [],
+        }}
+        dayShifts={[shiftWithLeader]}
+        initialDate="2026-06-08"
+        stagedChanges={[]}
+        onClose={() => undefined}
+        onStaged={() => undefined}
+      />,
+    )
+
+    const professional = await screen.findByText('Rafael Rocha')
+    const card = professional.closest('li')!
+    expect(within(card).getByText('Enfermeiro')).toBeTruthy()
+    expect(within(card).getByText('Plantão Diurno')).toBeTruthy()
+    expect(within(card).getByText('Chefe').parentElement?.className).toContain('flex-wrap')
+  })
+
   it('shows a technician subsetor in the shift editor', async () => {
     const shiftWithSubsector: ScheduledShift = {
       ...shift,

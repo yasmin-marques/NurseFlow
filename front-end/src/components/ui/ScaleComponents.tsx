@@ -57,6 +57,8 @@ export function CoverageAlert({ state, children }: { state: 'partial' | 'restric
 export function PersonCard({
   name,
   detail,
+  contextLabel,
+  contextTag,
   statusLabel,
   statusTone = 'empty',
   badges = [],
@@ -64,6 +66,8 @@ export function PersonCard({
 }: {
   name: string
   detail?: string
+  contextLabel?: string
+  contextTag?: string
   statusLabel?: string
   statusTone?: PersonStatusTone
   badges?: Array<{ label: string; tone: PersonStatusTone }>
@@ -86,6 +90,12 @@ export function PersonCard({
       <span className="min-w-0 flex-1">
         <span className="block truncate text-xs font-semibold text-text">{name}</span>
         {detail ? <span className="block truncate text-[11px] text-text-muted">{detail}</span> : null}
+        {contextLabel || contextTag ? (
+          <span className="mt-1 flex flex-wrap gap-1">
+            {contextLabel ? <span className="inline-flex rounded-full bg-badge-blue px-2 py-0.5 text-[10px] font-semibold text-badge-blue-text">{contextLabel}</span> : null}
+            {contextTag ? <span className="inline-flex rounded-full bg-highlight px-2 py-0.5 text-[10px] font-semibold text-primary">{contextTag}</span> : null}
+          </span>
+        ) : null}
       </span>
       {visibleBadges.map((badge, index) => (
         <span key={`${badge.label}-${index}`} className={`shrink-0 rounded-full px-2 py-1 text-[10px] font-semibold ${PERSON_STATUS[badge.tone]}`}>
