@@ -14,6 +14,7 @@ Restrições obrigatórias (duras):
   * dia ou turno de início bloqueado (férias, ausência, indisponibilidade, vínculo externo...) não é alocado;
   * disponibilidade por turno e dias fixos recorrentes respeitados;
   * descanso herdado do mês anterior;
+  * enfermeiros em 12h sempre em dupla no setor/dia: um diurno e outro (diferente) noturno;
   * teto de extras por profissional e teto total de plantões no mês;
   * cada função (enfermeiro/técnico) só é coberta por profissionais da respectiva formação.
 
@@ -206,6 +207,26 @@ def resolver(problema: Problema) -> Solucao:
             ya, yb = y.get((pi, a[0], a[1])), y.get((pi, b[0], b[1]))
             if ya is not None and yb is not None:
                 modelo.Add(ya + yb <= 1)
+
+    # Enfermeiros em 12h andam em dupla: no mesmo setor e dia, um no diurno e outro no noturno.
+    # Extras já programados são preservados e podem ficar sem par.
+    enfermeiros = [pi for pi, p in enumerate(profs) if p.formacao == "enfermeiro"]
+    for pi in enfermeiros:
+        for d in range(n):
+            diurno, noturno = y.get((pi, d, "12d")), y.get((pi, d, "12n"))
+            if diurno is None or noturno is None:
+                continue
+            if {"12d", "12n"} <= fixas_por_profissional_dia.get((pi, d), set()):
+                continue
+            modelo.Add(diurno + noturno <= 1)
+    for si in range(len(setores)):
+        for d in range(n):
+            chaves = {o: [(pi, si, d, o) for pi in enfermeiros if (pi, si, d, o) in x] for o in ("12d", "12n")}
+            fixos = {o: sum(k in fixas_por_chave for k in ks) for o, ks in chaves.items()}
+            folga_fixa = abs(fixos["12d"] - fixos["12n"])
+            saldo = sum(x[k] for k in chaves["12d"]) - sum(x[k] for k in chaves["12n"])
+            modelo.Add(saldo <= folga_fixa)
+            modelo.Add(saldo >= -folga_fixa)
 
     objetivo = []
 

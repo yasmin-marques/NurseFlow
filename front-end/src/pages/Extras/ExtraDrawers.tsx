@@ -32,9 +32,9 @@ function initialForm(extra: ScheduledExtra | null | undefined, year: number, mon
     opcao: extra?.opcao ?? '12d',
     setorId: typeof extra?.setorId === 'string' ? extra.setorId : extra?.setorId?._id ?? '',
     funcao: extra?.funcao ?? 'enfermeiro',
-    substitutoId: typeof extra?.substitutoId === 'string' ? extra.substitutoId : extra?.substitutoId?.id ?? '',
+    substitutoId: typeof extra?.substitutoId === 'string' ? extra.substitutoId : extra?.substitutoId?.id ?? extra?.substitutoId?._id ?? '',
     motivo: extra?.motivo ?? 'reforco',
-    cobertoId: typeof extra?.cobertoId === 'string' ? extra.cobertoId : extra?.cobertoId?.id ?? '',
+    cobertoId: typeof extra?.cobertoId === 'string' ? extra.cobertoId : extra?.cobertoId?.id ?? extra?.cobertoId?._id ?? '',
     observacao: extra?.observacao ?? '',
   }
 }
@@ -65,7 +65,7 @@ export function ExtraFormDrawer({ sectors, professionals, year, month, published
   const days = Array.from({ length: daysInMonth }, (_, index) => index + 1)
 
   useEffect(() => {
-    if (form.motivo === 'reforco' || !form.data || !form.setorId || !form.funcao || !publishedScaleAvailable) {
+    if (form.motivo === 'reforco' || !form.data || !form.setorId || !form.funcao || (!publishedScaleAvailable && !editing)) {
       setCoverageProfessionals([])
       setCoverageError('')
       return
@@ -86,7 +86,7 @@ export function ExtraFormDrawer({ sectors, professionals, year, month, published
         if (active) setCoverageLoading(false)
       })
     return () => { active = false }
-  }, [form.data, form.funcao, form.motivo, form.opcao, form.setorId, publishedScaleAvailable])
+  }, [form.data, form.funcao, form.motivo, form.opcao, form.setorId, publishedScaleAvailable, editing])
 
   const submit = async (event: FormEvent) => {
     event.preventDefault()
@@ -117,9 +117,9 @@ export function ExtraFormDrawer({ sectors, professionals, year, month, published
         {!coverageLoading && !coverageError && coverageProfessionals.length === 0 ? <p className="text-xs text-text-muted">Nenhum profissional desta função está escalado no dia e turno selecionados.</p> : null}
       </> : null}
       <div className="grid gap-5"><label className="block text-sm font-semibold text-text">Dia <span className="text-danger">*</span><select aria-label="Dia *" required value={Number(form.data.slice(-2)) || 1} onChange={(event) => set('data', `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(event.target.value).padStart(2, '0')}`)} className={compactClass}>{days.map((day) => <option key={day} value={day}>{String(day).padStart(2, '0')}</option>)}</select></label><FieldSelect label="Turno" required value={form.opcao} onChange={(value) => set('opcao', value as ExtraOption)}><option value="12d">Diurno · 07–19h</option><option value="12n">Noturno · 19–07h</option><option value="24h">24h · 07–07h</option></FieldSelect></div>
-      {!editing ? <div className="grid gap-5"><FieldSelect label="Setor" required value={form.setorId} onChange={(value) => set('setorId', value)}><option value="">Selecione o setor</option>{sectors.map((sector) => <option key={sector.id} value={sector.id}>{sector.name}</option>)}</FieldSelect><FieldSelect label="Categoria" required value={form.funcao} onChange={(value) => set('funcao', value as ExtraInput['funcao'])}><option value="enfermeiro">Enfermeiro</option><option value="tecnico">Técnico</option></FieldSelect></div> : null}
+      <div className="grid gap-5"><FieldSelect label="Setor" required value={form.setorId} onChange={(value) => set('setorId', value)}><option value="">Selecione o setor</option>{sectors.map((sector) => <option key={sector.id} value={sector.id}>{sector.name}</option>)}</FieldSelect><FieldSelect label="Categoria" required value={form.funcao} onChange={(value) => set('funcao', value as ExtraInput['funcao'])}><option value="enfermeiro">Enfermeiro</option><option value="tecnico">Técnico</option></FieldSelect></div>
       {!editing ? <ProfessionalSelect label="Profissional" required value={form.substitutoId} onChange={(value) => set('substitutoId', value)} professionals={eligibleProfessionals} /> : null}
-      {!editing ? <label className="block text-xs font-semibold text-text">Observação<textarea value={form.observacao ?? ''} onChange={(event) => set('observacao', event.target.value)} maxLength={500} rows={3} placeholder="Adicione um contexto para a coordenação" className="mt-3 min-h-20 w-full resize-none rounded-xl border border-border bg-white px-3.5 py-2.5 text-xs text-text outline-none transition placeholder:text-text-muted focus:border-primary focus:ring-2 focus:ring-primary/15" /></label> : null}
+      <label className="block text-xs font-semibold text-text">Observação<textarea value={form.observacao ?? ''} onChange={(event) => set('observacao', event.target.value)} maxLength={500} rows={3} placeholder="Adicione um contexto para a coordenação" className="mt-3 min-h-20 w-full resize-none rounded-xl border border-border bg-white px-3.5 py-2.5 text-xs text-text outline-none transition placeholder:text-text-muted focus:border-primary focus:ring-2 focus:ring-primary/15" /></label>
       {!editing ? <p className="flex gap-3 rounded-xl bg-[#eef8e9] p-4 text-sm leading-relaxed text-primary"><span className="text-lg">✓</span><span><strong className="block">Escala publicada</strong><span className="text-text-muted">O extra será associado ao mês publicado e só será aplicado à escala após a revisão da coordenação.</span></span></p> : null}
     </form>
   </Drawer>

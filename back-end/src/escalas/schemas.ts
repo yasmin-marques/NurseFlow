@@ -81,6 +81,8 @@ export class PlantaoProfissional {
   @Prop({ required: true, default: false }) lideranca: boolean;
   @Prop({ required: true, enum: OrigemCobertura, default: OrigemCobertura.REGULAR }) origemCobertura: OrigemCobertura;
   @Prop({ type: Types.ObjectId, ref: 'ExtraProgramado', default: null }) extraProgramadoId?: Types.ObjectId | null;
+  /** Alocação confirmada pela Coordenação apesar de conflito de descanso ou carga regular. */
+  @Prop({ type: Boolean, default: false }) emergencia?: boolean;
   createdAt: Date;
   updatedAt: Date;
 }

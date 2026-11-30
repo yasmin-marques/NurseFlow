@@ -33,6 +33,18 @@ export interface AlocacaoPlantaoValidacao {
   horarioInicio: string;
   duracaoHoras: number;
   tipo: TipoPlantao;
+  /** Alocação originada de um extra programado (que não exige descanso, apenas ausência de sobreposição). */
+  extraProgramado?: boolean;
+  emergencia?: boolean;
+}
+
+/** Um vínculo de extra programado conta como extra mesmo quando substitui alguém em um plantão regular. */
+export function origemDaAlocacao(
+  vinculo: { extraProgramadoId?: unknown; emergencia?: boolean },
+  tipoDoPlantao: TipoPlantao,
+) {
+  const extraProgramado = Boolean(vinculo.extraProgramadoId);
+  return { tipo: extraProgramado ? TipoPlantao.EXTRA : tipoDoPlantao, extraProgramado, emergencia: vinculo.emergencia === true };
 }
 
 export interface PendenciaCobertura {
@@ -75,6 +87,8 @@ export function validarAlocacoesPlantao(input: {
   candidatas: AlocacaoPlantaoValidacao[];
   /** Quando informado, apenas estes profissionais geram erros (os demais só compõem a agenda). */
   foco?: ReadonlySet<string>;
+  /** Validação e publicação: não bloqueia conflitos já confirmados como emergência. */
+  aceitarEmergencias?: boolean;
 }): string[] {
   const erros: string[] = [];
   const candidatasPorProfissional = new Map<string, AlocacaoPlantaoValidacao[]>();
@@ -118,6 +132,8 @@ export function validarAlocacoesPlantao(input: {
           horarioInicio: item.horarioInicio,
           duracaoHoras: item.duracaoHoras,
           tipo: TipoPlantao.REGULAR,
+          extraProgramado: item.extraProgramado,
+          emergencia: item.emergencia,
         })),
       ...input.existentes
         .filter((item) => item.profissional.id === profissionalId)
@@ -132,6 +148,8 @@ export function validarAlocacoesPlantao(input: {
       const inicioProximo = inicioEmMs(seguinte.data, seguinte.horarioInicio);
       const fimAnterior = inicioEmMs(anterior.data, anterior.horarioInicio) + anterior.duracaoHoras * MS_HORA;
       const descansoObrigatorio = anterior.duracaoHoras >= 24 ? 72 : 36;
+      if (input.aceitarEmergencias && (anterior.emergencia || seguinte.emergencia)) continue;
+      if (inicioProximo >= fimAnterior && (anterior.extraProgramado || seguinte.extraProgramado)) continue;
       if (inicioProximo < fimAnterior + descansoObrigatorio * MS_HORA) {
         erros.push(`${profissional.nome} não respeita o descanso obrigatório ou possui plantões sobrepostos.`);
         break;
@@ -142,8 +160,9 @@ export function validarAlocacoesPlantao(input: {
       ...input.existentes.filter((item) => item.profissional.id === profissionalId),
       ...candidatas,
     ];
-    const regulares24h = mesAtual.filter((item) => item.tipo === TipoPlantao.REGULAR && item.duracaoHoras === 24).length;
-    const regulares12h = mesAtual.filter((item) => item.tipo === TipoPlantao.REGULAR && item.duracaoHoras === 12).length;
+    const naCarga = mesAtual.filter((item) => item.tipo === TipoPlantao.REGULAR && !(input.aceitarEmergencias && item.emergencia));
+    const regulares24h = naCarga.filter((item) => item.duracaoHoras === 24).length;
+    const regulares12h = naCarga.filter((item) => item.duracaoHoras === 12).length;
     const extras = mesAtual.filter((item) => item.tipo === TipoPlantao.EXTRA).length;
     const carga = input.configuracao.cargas[chaveCarga(profissional.tipoVinculo, diasDoMes(input.ano, input.mes))];
     if (regulares24h > (carga?.plantoes24h ?? 0) || regulares12h > (carga?.plantoes12h ?? 0)) {

@@ -34,6 +34,10 @@ function corresponde(item: Item, filtro: Item = {}) {
       if (!(valor as any).$in.some((v: any) => String(v) === String(item[campo]))) return false;
       continue;
     }
+    if (valor && typeof valor === 'object' && '$ne' in valor) {
+      if (String(item[campo]) === String((valor as any).$ne)) return false;
+      continue;
+    }
     if (campo === 'inicio' || campo === 'fim') continue;
     if (String(item[campo]) !== String(valor)) return false;
   }

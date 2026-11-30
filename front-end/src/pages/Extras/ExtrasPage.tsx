@@ -102,6 +102,10 @@ function ExtraCard({
   const substitute =
     personName(extra.substitutoId) ?? "Profissional não informado";
   const covered = personName(extra.cobertoId);
+  // Só quem já está na escala oficial depende de revisão para ser alterado.
+  const locked =
+    extra.statusVinculo === "vinculado" &&
+    (extra.escalaStatus === "publicada" || extra.escalaStatus === "finalizada");
   const bond =
     typeof extra.substitutoId === "object"
       ? extra.substitutoId.tipoVinculo?.toUpperCase()
@@ -170,8 +174,7 @@ function ExtraCard({
               Aplicar à escala editável
             </button>
           ) : null}
-          {extra.escalaStatus === "publicada" ||
-          extra.escalaStatus === "finalizada" ? (
+          {locked ? (
             <p className="mb-2 text-right text-xs font-semibold text-danger">
               Escala oficial: revisão autorizada necessária
             </p>
@@ -179,10 +182,7 @@ function ExtraCard({
           <div className="flex justify-end gap-2">
             <button
               type="button"
-              disabled={
-                extra.escalaStatus === "publicada" ||
-                extra.escalaStatus === "finalizada"
-              }
+              disabled={locked}
               onClick={onEdit}
               className="rounded-lg border border-border px-3 py-2.5 text-sm font-semibold hover:bg-neutral disabled:cursor-not-allowed disabled:opacity-50"
             >
@@ -190,10 +190,7 @@ function ExtraCard({
             </button>
             <button
               type="button"
-              disabled={
-                extra.escalaStatus === "publicada" ||
-                extra.escalaStatus === "finalizada"
-              }
+              disabled={locked}
               onClick={onCancel}
               className="rounded-lg border border-danger/30 px-3 py-2.5 text-sm font-semibold text-danger hover:bg-error disabled:cursor-not-allowed disabled:opacity-50"
             >

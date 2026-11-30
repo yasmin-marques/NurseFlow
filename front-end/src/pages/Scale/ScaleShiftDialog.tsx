@@ -194,9 +194,12 @@ export function ScaleShiftDialog({ scale, dayShifts, focusSectorId, initialDate,
     : []
   const hasInactiveSelection = members.some((member) => !infoOf(member.id).active)
   const leader = members.find((member) => member.leader)
-  const leaderCandidates = nurseOptions.filter((person) => members.some((member) => member.id === person.id && member.option === '24h'))
+  const nursesOn = (option: ShiftOption) => nurseOptions.filter((person) => members.some((member) => member.id === person.id && member.option === option))
+  const nurses24h = nursesOn('24h')
+  const leaderOption: ShiftOption = nurses24h.length > 0 ? '24h' : '12d'
+  const leaderCandidates = leaderOption === '24h' ? nurses24h : nursesOn('12d')
   const missingLeader = (leaderCandidates.length > 0 && !leader) ||
-    members.some((member) => member.leader && member.option !== '24h')
+    members.some((member) => member.leader && member.option !== leaderOption)
   const emptied = emptiedShifts(sectorShifts, members)
   const changes = buildShiftChanges({
     sectorId,
@@ -232,7 +235,7 @@ export function ScaleShiftDialog({ scale, dayShifts, focusSectorId, initialDate,
 
   const setLeader = (id: string) => {
     invalidate()
-    setMembers((current) => current.map((member) => ({ ...member, leader: member.id === id && member.option === '24h' })))
+    setMembers((current) => current.map((member) => ({ ...member, leader: member.id === id && member.option === leaderOption })))
   }
 
   const addProfessional = () => {
@@ -372,7 +375,7 @@ export function ScaleShiftDialog({ scale, dayShifts, focusSectorId, initialDate,
             </select>
           </label>
           <label className="block space-y-1.5 text-[11px] font-semibold text-text">
-            Enfermeiro chefe (plantão 24h)
+            Enfermeiro chefe (24h ou, sem ele, 12h diurno)
             <select
               value={leader?.id ?? ''}
               onChange={(event) => setLeader(event.target.value)}
@@ -549,7 +552,7 @@ export function ScaleShiftDialog({ scale, dayShifts, focusSectorId, initialDate,
           ) : null}
         </section>
 
-        {missingLeader ? <p role="alert" className="text-xs text-warning-text">Selecione o enfermeiro chefe entre os enfermeiros de plantão 24h do dia.</p> : null}
+        {missingLeader ? <p role="alert" className="text-xs text-warning-text">Selecione o enfermeiro chefe: um enfermeiro de 24h ou, se não houver, o do 12h diurno.</p> : null}
         {emptied.length > 0 ? <p role="alert" className="text-xs text-warning-text">Cada plantão existente precisa manter ao menos um profissional.</p> : null}
         {hasInactiveSelection ? <p role="alert" className="text-sm text-warning-text">Remova da equipe os profissionais que não estão ativos.</p> : null}
         {validationSummary ? <p role="status" className="rounded-xl border border-primary/20 bg-highlight p-3 text-xs text-primary">✓ &nbsp;{validationSummary}</p> : null}

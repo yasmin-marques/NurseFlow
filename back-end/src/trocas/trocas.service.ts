@@ -364,6 +364,7 @@ export class TrocasService {
       this.restricoes.find({ profissionalId: { $in: profissionalIds }, inicio: { $lte: utcDate(escala.ano, escala.mes - 1, diasDoMes(escala.ano, escala.mes), 23, 59, 59, 999) }, fim: { $gte: utcDate(escala.ano, escala.mes - 1, 1) } }).lean().exec(),
       this.configuracoes.findOne({ chave: chaveConfiguracao }).lean().exec(),
       this.escalas.find({
+        status: { $ne: StatusEscala.EXCLUIDA },
         $or: [
           { ano: escala.mes === 1 ? escala.ano - 1 : escala.ano, mes: escala.mes === 1 ? 12 : escala.mes - 1 },
           { ano: escala.mes === 12 ? escala.ano + 1 : escala.ano, mes: escala.mes === 12 ? 1 : escala.mes + 1 },
@@ -1004,7 +1005,7 @@ export class TrocasService {
     ].filter((periodo) => periodo.ano >= 1 && periodo.ano <= 9999);
     const chaveAdjacentes = `${escala.ano}-${escala.mes}`;
     const escalasAdjacentes = await this.comCache(cache, `escalas-adjacentes:${chaveAdjacentes}`, () => {
-      const query = this.escalas.find({ $or: periodosAdjacentes }); if (session) query.session(session);
+      const query = this.escalas.find({ $or: periodosAdjacentes, status: { $ne: StatusEscala.EXCLUIDA } }); if (session) query.session(session);
       return query.lean().exec();
     });
     let anteriores: { profissionalId: string; data: Date; horarioInicio: string; duracaoHoras: number }[] = [];

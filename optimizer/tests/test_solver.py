@@ -242,8 +242,8 @@ def test_geracao_regular_informa_lacunas_separadas_por_turno():
 
 def test_plantao_12h_regular_cobre_somente_seu_turno_e_satisfaz_carga():
     sol = resolver(problema(
-        [prof("e1", c24=0, c12=1)],
-        [setor(dia=(1, 0), noite=(1, 0))],
+        [prof("t1", "tecnico", c24=0, c12=1)],
+        [setor(dia=(0, 1), noite=(0, 1))],
     ))
     alocacao = sol.alocacoes[0]
     assert alocacao.opcao in {"12d", "12n"}
@@ -308,7 +308,7 @@ def test_efetivo_minimo_demo_cobre_mes_com_cargas_dos_vinculos(dias, extras_espe
 
 def test_prioriza_carga_regular_quando_a_cobertura_minima_esta_satisfeita():
     sol = resolver(problema(
-        [prof("e1", c24=0, c12=2)],
+        [prof("t1", "tecnico", c24=0, c12=2)],
         [setor(dia=(0, 0), noite=(0, 0))],
     ))
     assert len(sol.alocacoes) == 2
@@ -319,7 +319,8 @@ def test_prioriza_carga_regular_quando_a_cobertura_minima_esta_satisfeita():
 def test_informa_carga_regular_pendente_quando_disponibilidade_impede_completa_la():
     sol = resolver(problema(
         [prof(
-            "e1",
+            "t1",
+            "tecnico",
             c24=0,
             c12=2,
             dias_bloqueados=list(range(2, DIAS + 1)),
@@ -329,6 +330,39 @@ def test_informa_carga_regular_pendente_quando_disponibilidade_impede_completa_l
     ))
     assert [(alocacao.dia, alocacao.opcao) for alocacao in sol.alocacoes] == [(1, "12d")]
     assert sol.estatisticas.cargas[0].faltam_12h == 1
+
+
+def test_enfermeiros_em_12h_formam_dupla_diurno_e_noturno_no_mesmo_setor_e_dia():
+    sol = resolver(problema(
+        [prof("e1", c24=0, c12=3), prof("e2", c24=0, c12=3)],
+        [setor(dia=(0, 0), noite=(0, 0))],
+    ))
+    por_dia = {}
+    for a in sol.alocacoes:
+        por_dia.setdefault(a.dia, []).append(a)
+    assert len(sol.alocacoes) == 6
+    for equipe in por_dia.values():
+        assert sorted(a.opcao for a in equipe) == ["12d", "12n"]
+        assert len({a.profissional_id for a in equipe}) == 2
+
+
+def test_enfermeiro_sozinho_nao_recebe_12h_sem_par():
+    sol = resolver(problema([prof("e1", c24=0, c12=2)], [setor(dia=(1, 0), noite=(1, 0))]))
+    assert sol.alocacoes == []
+    assert sol.estatisticas.cargas[0].faltam_12h == 2
+
+
+def test_respeita_descanso_antes_de_plantao_do_mes_seguinte():
+    # Plantão às 07:00 do dia 1 do mês seguinte: o último 24h do mês precisa terminar 72h antes.
+    inicio = DIAS * 24 + 7
+    sol = resolver(problema(
+        [prof("e1", c24=10, horarios_bloqueados=[
+            {"inicio_horas": inicio, "fim_horas": inicio + 24, "descanso_apos_horas": 72, "opcao": "24h"},
+        ])],
+        [setor(dia=(1, 0), noite=(1, 0))],
+    ))
+    assert sol.alocacoes
+    assert all(janela(a.dia - 1, a.opcao)[1] + 72 <= inicio for a in sol.alocacoes)
 
 
 def test_tecnico_nao_cobre_vaga_de_enfermeiro():
