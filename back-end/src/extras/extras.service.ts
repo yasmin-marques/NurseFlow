@@ -55,6 +55,8 @@ import { calcularBloqueiosDoProfissional, type RestricaoEntrada } from '../escal
 import { calcularPendenciasCobertura, resumirCobertura, type AlocacaoPlantaoValidacao } from '../escalas/regras-plantao';
 import { utcDate } from '../common/utils/date';
 import { NotificacoesEscalaService } from '../notificacoes/notificacoes-escalas.service';
+import { isSnapshotEscala, type SnapshotEscala } from '../escalas/escala-snapshot.service';
+import { GoogleAgendaSincronizacaoService } from '../google-agenda/google-agenda-sincronizacao.service';
 
 export type CriarExtraDto = {
   data: string;
@@ -153,6 +155,7 @@ export class ExtrasService {
   constructor(
     @InjectConnection() private readonly connection: Connection,
     @Optional() private readonly notificacoesEscala?: NotificacoesEscalaService,
+    @Optional() private readonly googleAgenda?: GoogleAgendaSincronizacaoService,
   ) {
     this.extraModel =
       (this.connection.models['ExtraProgramado'] as Model<ExtraProgramado> | undefined) ??
@@ -446,16 +449,7 @@ export class ExtrasService {
       .session(session)
       .lean()
       .exec();
-    const retrato = (listaPlantoes: object[], listaVinculos: object[]) => {
-      const doPlantao = (listaPlantoes as (Plantao & { _id: unknown })[]).map((item) =>
-        [item._id, item.setorId, new Date(item.data).toISOString(), item.horarioInicio, item.duracaoHoras, item.tipo].map(String).join('|'),
-      );
-      const daEquipe = (listaVinculos as (PlantaoProfissional & { _id: unknown })[]).map((item) =>
-        [item._id, item.plantaoId, item.profissionalId, item.funcao, Boolean(item.lideranca)].map(String).join('|'),
-      );
-      return JSON.stringify([doPlantao.sort(), daEquipe.sort()]);
-    };
-    if (retrato(plantoes, vinculos) !== retrato(snapshot.plantoes, snapshot.profissionaisRelacionados)) return;
+    if (this.retratoDaEscala(plantoes, vinculos) !== this.retratoDaEscala(snapshot.plantoes, snapshot.profissionaisRelacionados)) return;
     await this.escalaModel.updateOne(
       { _id: escalaId },
       {
@@ -467,6 +461,90 @@ export class ExtrasService {
         $inc: { revisao: 1 },
       },
       { session },
+    );
+  }
+
+  private retratoDaEscala(plantoes: object[], vinculos: object[]): string {
+    const doPlantao = (plantoes as (Plantao & { _id: unknown })[]).map((item) =>
+      [item._id, item.setorId, new Date(item.data).toISOString(), item.horarioInicio, item.duracaoHoras, item.tipo].map(String).join('|'),
+    );
+    const daEquipe = (vinculos as (PlantaoProfissional & { _id: unknown })[]).map((item) =>
+      [item._id, item.plantaoId, item.profissionalId, item.funcao, Boolean(item.lideranca)].map(String).join('|'),
+    );
+    return JSON.stringify([doPlantao.sort(), daEquipe.sort()]);
+  }
+
+  /** Só uma escala publicada com versão oficial íntegra pode ser republicada automaticamente. */
+  private async possuiVersaoOficial(escalaId: Types.ObjectId, session: ClientSession): Promise<boolean> {
+    const versao = await this.versaoEscalaModel.findOne({ escalaId }).sort({ numero: -1 }).session(session).lean().exec();
+    return Boolean(versao?.snapshot && isSnapshotEscala(versao.snapshot));
+  }
+
+  /**
+   * Publica uma nova versão oficial sem o extra excluído; as versões anteriores permanecem intactas.
+   * Quando o conteúdo volta a ser o de uma versão anterior, os indicadores dela também são restaurados.
+   */
+  private async republicarSemExtra(escalaId: Types.ObjectId, usuarioId: Types.ObjectId, session: ClientSession): Promise<void> {
+    const versoes = await this.versaoEscalaModel.find({ escalaId }).sort({ numero: -1 }).session(session).lean().exec();
+    const vigente = versoes[0];
+    const plantoes = await this.plantaoModel.find({ escalaId }).sort({ data: 1, horarioInicio: 1 }).session(session).lean().exec();
+    const vinculos = await this.plantaoProfissionalModel
+      .find({ plantaoId: { $in: plantoes.map((item) => item._id) } })
+      .session(session)
+      .lean()
+      .exec();
+    const retrato = this.retratoDaEscala(plantoes, vinculos);
+    const anterior = versoes
+      .map((versao) => versao.snapshot as unknown as SnapshotEscala)
+      .find((snapshot) =>
+        Array.isArray(snapshot.plantoes) && Array.isArray(snapshot.profissionaisRelacionados) &&
+        this.retratoDaEscala(snapshot.plantoes, snapshot.profissionaisRelacionados) === retrato,
+      );
+    const numero = vigente.numero + 1;
+    await this.escalaModel.updateOne(
+      { _id: escalaId },
+      {
+        $set: {
+          versaoPublicada: numero,
+          ...(anterior?.escala?.geracao ? { geracao: anterior.escala.geracao } : {}),
+        },
+      },
+      { session },
+    );
+    const escala = await this.escalaModel.findById(escalaId).session(session).lean().exec();
+    if (!escala) throw new NotFoundException('Escala não encontrada.');
+    const geracao = (escala.geracao ?? {}) as Pick<SnapshotEscala, 'pendencias' | 'conflitos' | 'avisos' | 'cargas'>;
+    const snapshot: SnapshotEscala = {
+      escala,
+      plantoes,
+      profissionaisRelacionados: vinculos,
+      pendencias: anterior?.pendencias ?? geracao.pendencias ?? [],
+      conflitos: anterior?.conflitos ?? geracao.conflitos ?? [],
+      avisos: anterior?.avisos ?? geracao.avisos ?? [],
+      cargas: anterior?.cargas ?? geracao.cargas ?? [],
+    };
+    const administrador = await this.connection.models['Administrador']?.findOne({ usuarioId }).session(session).lean<{ _id: Types.ObjectId }>().exec();
+    await this.versaoEscalaModel.create(
+      [{
+        escalaId,
+        numero,
+        ano: escala.ano,
+        mes: escala.mes,
+        publicadoPor: administrador?._id ?? usuarioId,
+        publicadoEm: new Date(),
+        snapshot: { ...snapshot },
+        pendenciasConfirmadas: vigente.pendenciasConfirmadas,
+      }],
+      { session },
+    );
+    await this.notificacoesEscala?.registrarPublicacao(
+      escalaId, numero, escala.ano, escala.mes, snapshot, vigente.snapshot, usuarioId, session,
+    );
+    const anteriores = (vigente.snapshot as unknown as SnapshotEscala).profissionaisRelacionados;
+    await this.googleAgenda?.enfileirar(
+      [...vinculos, ...anteriores].map((item) => String(item.profissionalId)),
+      'publicacao',
+      session,
     );
   }
 
@@ -1540,7 +1618,7 @@ export class ExtrasService {
       throw new BadRequestException('Revisão esperada é obrigatória.');
     }
 
-    return await executarTransacao(this.connection, async (session) => {
+    const resultado = await executarTransacao(this.connection, async (session) => {
       const atual = await this.extraModel.findById(extraId).session(session).exec();
       if (!atual) throw new NotFoundException('Extra programado não encontrado.');
       if (atual.situacao === ExtraProgramadoSituacao.CANCELADO) {
@@ -1553,7 +1631,8 @@ export class ExtrasService {
       if (atual.escalaId) {
         const escala = await this.escalaModel.findById(atual.escalaId).session(session).exec();
         if (escala && atual.plantaoProfissionalId) {
-          this.verificarEscalaEditavel(escala);
+          const republicar = escala.status === StatusEscala.PUBLICADA && (await this.possuiVersaoOficial(escala._id, session));
+          if (!republicar) this.verificarEscalaEditavel(escala);
           await this.retirarDaEscala(atual, session);
           await this.escalaModel.updateOne(
             { _id: escala._id },
@@ -1561,7 +1640,8 @@ export class ExtrasService {
             { session },
           );
           await this.atualizarPendenciasEscala(escala._id, session);
-          await this.retornarAPublicadaSemAlteracoes(escala._id, session);
+          if (republicar) await this.republicarSemExtra(escala._id, canceladoPor, session);
+          else await this.retornarAPublicadaSemAlteracoes(escala._id, session);
         }
       }
 
@@ -1609,6 +1689,8 @@ export class ExtrasService {
 
       return cancelado;
     });
+    this.googleAgenda?.acionarProcessamento();
+    return resultado;
   }
 
   async conciliar(

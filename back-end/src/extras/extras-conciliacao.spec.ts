@@ -561,6 +561,44 @@ describe('ExtrasService — Conciliação de Extras Programados com Escalas (Eta
     });
   });
 
+  describe('Exclusão de extra em escala publicada', () => {
+    it('devolve a vaga a quem foi coberto e publica uma nova versão', async () => {
+      const coberto = await criarProfissionalFixture();
+      const substituto = await criarProfissionalFixture({ tipoVinculo: TipoVinculo.RPA });
+      const setor = await criarSetorFixture();
+      const escala = await criarEscalaFixture(StatusEscala.RASCUNHO, 2026, 10);
+      const plantao = await plantaoModel.create({
+        escalaId: escala._id, setorId: setor._id, data: new Date('2026-10-12T00:00:00.000Z'),
+        horarioInicio: '07:00', horarioFim: '19:00', duracaoHoras: 12, tipo: 'regular',
+      });
+      const vinculo = await plantaoProfissionalModel.create({ plantaoId: plantao._id, profissionalId: coberto._id, funcao: 'enfermeiro' });
+      const extra = await service.criar({
+        data: '2026-10-12', opcao: ExtraOpcao.DOZE_DIA, setorId: setor._id, funcao: 'enfermeiro',
+        substitutoId: substituto._id, cobertoId: coberto._id, motivo: ExtraMotivo.AUSENCIA, criadoPor: usuarioId,
+      });
+      const conciliado = await service.conciliar(extra._id.toString(), { escalaId: escala._id.toString() }, usuarioId);
+      await escalaModel.updateOne({ _id: escala._id }, { $set: { status: StatusEscala.PUBLICADA, versaoPublicada: 1 } });
+      await versaoEscalaModel.create({
+        escalaId: escala._id, numero: 1, ano: 2026, mes: 10, publicadoPor: usuarioId, publicadoEm: new Date(),
+        snapshot: {
+          plantoes: await plantaoModel.find({ escalaId: escala._id }).lean(),
+          profissionaisRelacionados: await plantaoProfissionalModel.find({ plantaoId: plantao._id }).lean(),
+        },
+        pendenciasConfirmadas: true,
+      });
+
+      await service.cancelar(extra._id.toString(), { canceladoPor: usuarioId, revisaoEsperada: conciliado.revisao });
+
+      const restaurado = await plantaoProfissionalModel.findById(vinculo._id);
+      expect(String(restaurado?.profissionalId)).toBe(String(coberto._id));
+      expect(restaurado?.extraProgramadoId ?? null).toBeNull();
+      const publicada = await escalaModel.findById(escala._id);
+      expect(publicada?.status).toBe(StatusEscala.PUBLICADA);
+      expect(publicada?.versaoPublicada).toBe(2);
+      expect(await versaoEscalaModel.countDocuments({ escalaId: escala._id })).toBe(2);
+    });
+  });
+
   // -------------------------------------------------------------
   // Tarefa 5.5 — Rollback transacional
   // -------------------------------------------------------------
