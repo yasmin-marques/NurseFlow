@@ -113,6 +113,7 @@ describe('Geração automática de escalas (e2e)', () => {
   let mongo: mongoose.mongo.MongoClient;
   let tokenCoord: string;
   let tokenEnf: string;
+  let idUsuarioCoord: string;
   let idEnf: string;
   let idTec: string;
   const otimizador = new OtimizadorFalso();
@@ -130,6 +131,33 @@ describe('Geração automática de escalas (e2e)', () => {
     );
   const configurarCargas = (ano: number, mes: number, plantoes24h: number, diasMes = 31) =>
     http.put(`/configuracoes/cargas?ano=${ano}&mes=${mes}`).set(auth(tokenCoord)).send({ vinculo: 'clt', diasMes, plantoes24h, plantoes12h: 0 });
+  /** Insere programação legada/pré-existente para testar sua conciliação na geração.
+   * A API atual só permite cadastrar extras após a publicação da escala do período. */
+  const programarExtraFixture = async (dados: { data: string; setorId: string; substitutoId: string }) => {
+    const _id = new mongoose.Types.ObjectId();
+    await colecao('extrasProgramados').insertOne({
+      _id,
+      data: dados.data,
+      opcao: '12d',
+      setorId: new mongoose.Types.ObjectId(dados.setorId),
+      funcao: 'enfermeiro',
+      substitutoId: new mongoose.Types.ObjectId(dados.substitutoId),
+      motivo: 'reforco',
+      situacao: 'programado',
+      escalaId: null,
+      plantaoId: null,
+      plantaoProfissionalId: null,
+      revisao: 1,
+      criadoPor: new mongoose.Types.ObjectId(idUsuarioCoord),
+      atualizadoPor: null,
+      canceladoPor: null,
+      canceladoEm: null,
+      justificativaCancelamento: null,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    });
+    return _id.toString();
+  };
 
   beforeAll(async () => {
     banco = await iniciarBanco('nurseflow_escalas');
@@ -157,6 +185,7 @@ describe('Geração automática de escalas (e2e)', () => {
       senha: await AuthService.gerarHashSenha(SENHA),
       tipoUsuario: TipoUsuario.ADMINISTRADOR,
     });
+    idUsuarioCoord = coord._id.toString();
     await usuarios.criarAdministrador(coord._id);
     tokenCoord = await login('coordenacao@nurseflow.com', 'coordenacao');
 
@@ -385,15 +414,13 @@ describe('Geração automática de escalas (e2e)', () => {
 
     it('não materializa nem consome extra programado em setor fora do escopo', async () => {
       await configurarCargas(2028, 2, 4, 29).expect(200);
-      const extra = await http.post('/extras').set(auth(tokenCoord)).send({
-        data: '2028-02-01', opcao: '12d', setorId: setorB, funcao: 'enfermeiro', substitutoId: idEnfB, motivo: 'reforco',
-      }).expect(201);
+      const extraId = await programarExtraFixture({ data: '2028-02-01', setorId: setorB, substitutoId: idEnfB });
 
       await gerar({ ano: 2028, mes: 2, setorIds: [setorA] }).expect(201);
       const problema = otimizador.problemas.at(-1)!;
       expect(problema.alocacoes_fixas).toEqual([]);
       expect(problema.profissionais.map((p) => p.id)).not.toContain(idEnfB); // setor fixo fora do escopo
-      const persistido = await colecao('extrasProgramados').findOne({ _id: new mongoose.Types.ObjectId(extra.body._id) });
+      const persistido = await colecao('extrasProgramados').findOne({ _id: new mongoose.Types.ObjectId(extraId) });
       expect(persistido?.escalaId ?? null).toBeNull();
       expect(persistido?.plantaoProfissionalId ?? null).toBeNull();
     });
@@ -402,10 +429,7 @@ describe('Geração automática de escalas (e2e)', () => {
       otimizador.respeitarFixas = true;
       try {
         await configurarCargas(2028, 3, 4, 31).expect(200);
-        const extra = await http.post('/extras').set(auth(tokenCoord)).send({
-          data: '2028-03-30', opcao: '12d', setorId: setorA, funcao: 'enfermeiro', substitutoId: idEnf, motivo: 'reforco',
-        }).expect(201);
-        const extraId = extra.body._id as string;
+        const extraId = await programarExtraFixture({ data: '2028-03-30', setorId: setorA, substitutoId: idEnf });
 
         const primeira = await gerar({ ano: 2028, mes: 3 }).expect(201);
         const primeiraExtra = await colecao('extrasProgramados').findOne({ _id: new mongoose.Types.ObjectId(extraId) });
@@ -1472,11 +1496,7 @@ describe('Geração automática de escalas (e2e)', () => {
         .send({ nome: 'Setor de fingerprint', plantao24h: { enfermeiros: 1, tecnicos: 0 } })
         .expect(201);
       await atribuirSetor(setor.body.id);
-      const extra = await http
-        .post('/extras')
-        .set(auth(tokenCoord))
-        .send({ data: '2031-02-15', opcao: '12d', setorId: setor.body.id, funcao: 'enfermeiro', substitutoId: idEnf, motivo: 'reforco' })
-        .expect(201);
+      const extraId = await programarExtraFixture({ data: '2031-02-15', setorId: setor.body.id, substitutoId: idEnf });
 
       otimizador.bloquear = true;
       const iniciou = otimizador.aguardarInicio();
@@ -1485,7 +1505,7 @@ describe('Geração automática de escalas (e2e)', () => {
       try {
         await iniciou;
         await colecao('extrasProgramados').updateOne(
-          { _id: new mongoose.Types.ObjectId(extra.body._id) },
+          { _id: new mongoose.Types.ObjectId(extraId) },
           { $inc: { revisao: 1 } },
         );
         otimizador.liberarSolver();
@@ -1497,7 +1517,7 @@ describe('Geração automática de escalas (e2e)', () => {
         await http.patch(`/setores/${setor.body.id}/inativar`).set(auth(tokenCoord)).expect(200);
       }
       expect(await colecao('escalas').countDocuments({ ano: 2031, mes: 2 })).toBe(0);
-      const extraDepois = await colecao('extrasProgramados').findOne({ _id: new mongoose.Types.ObjectId(extra.body._id) });
+      const extraDepois = await colecao('extrasProgramados').findOne({ _id: new mongoose.Types.ObjectId(extraId) });
       expect(extraDepois?.escalaId ?? null).toBeNull();
       expect(extraDepois?.plantaoProfissionalId ?? null).toBeNull();
     });
