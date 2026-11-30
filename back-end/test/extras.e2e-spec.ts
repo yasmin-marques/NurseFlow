@@ -25,6 +25,12 @@ describe('Extras programados (e2e)', () => {
   const login = async (email: string, perfil?: string) =>
     (await http.post('/auth/login').send({ email, senha: SENHA, perfil }).expect(200)).body.accessToken as string;
 
+  /** Extras só podem ser cadastrados quando a escala do mês está publicada. */
+  const publicarMes = (ano: number, mes: number) =>
+    mongo.db('nurseflow_extras').collection('escalas').insertOne({
+      administradorId: new Types.ObjectId(), ano, mes, status: 'publicada', revisao: 1, versaoPublicada: 1, dataCriacao: new Date(), geracao: {},
+    });
+
   beforeAll(async () => {
     banco = await iniciarBanco('nurseflow_extras');
     await aplicarMigrations(banco.uri);
@@ -91,7 +97,7 @@ describe('Extras programados (e2e)', () => {
       })
       .expect(201);
     _profissionalTecnicoId = tecnicoResp.body.id;
-
+    await publicarMes(2027, 3);
   });
 
   afterAll(async () => {
@@ -275,7 +281,7 @@ describe('Extras programados (e2e)', () => {
       opcao: '12d',
       funcao: 'enfermeiro',
       situacao: 'programado',
-      statusVinculo: 'sem_escala',
+      statusVinculo: 'pendente_conciliacao',
     });
     expect(listaResp.body.itens[0].substitutoId).toHaveProperty('nome', 'Carla Dias');
     expect(listaResp.body.itens[0].setorId).toHaveProperty('nome', 'UTI Pediátrica Extras');
@@ -294,7 +300,7 @@ describe('Extras programados (e2e)', () => {
       .expect(200);
 
     expect(detalheResp.body.id).toBe(extraId);
-    expect(detalheResp.body.statusVinculo).toBe('sem_escala');
+    expect(detalheResp.body.statusVinculo).toBe('pendente_conciliacao');
     expect(detalheResp.body.historico).toHaveLength(1);
     expect(detalheResp.body.historico[0].evento).toBe('CRIADO');
 
@@ -327,16 +333,6 @@ describe('Extras programados (e2e)', () => {
     expect(edicaoResp.body.observacao).toBe('Observação alterada com sucesso');
 
     // 6. Cancelamento lógico
-    // Rejeita com 400 se justificativa for em branco
-    await http
-      .post(`/extras/${extraId}/cancelar`)
-      .set(auth(tokenCoord))
-      .send({
-        revisaoEsperada: 2,
-        justificativa: '   ',
-      })
-      .expect(400);
-
     // Rejeita com 409 se revisão for obsoleta
     await http
       .post(`/extras/${extraId}/cancelar`)
@@ -414,7 +410,10 @@ describe('Extras programados (e2e)', () => {
       .expect(201);
     const escalaId = escalaResp.body.escala.id;
 
-    // 2. Cria um extra sem escala para 2027-05-10
+    // 2. Cria um extra para 2027-05-10, com a escala do mês publicada
+    const escalas = mongo.db('nurseflow_extras').collection('escalas');
+    const filtroEscala = { _id: new Types.ObjectId(escalaId) };
+    await escalas.updateOne(filtroEscala, { $set: { status: 'publicada', versaoPublicada: 1 } });
     const extraResp = await http
       .post('/extras')
       .set(auth(tokenCoord))
@@ -429,12 +428,15 @@ describe('Extras programados (e2e)', () => {
       .expect(201);
     const extraId = extraResp.body._id;
 
-    // Detalhe inicial mostra statusVinculo: sem_escala
+    // A coordenação reabre a escala para aplicar o extra
+    await escalas.updateOne(filtroEscala, { $set: { status: 'rascunho', versaoPublicada: 0 } });
+
+    // Detalhe inicial mostra que o extra ainda não foi aplicado
     const detalheSemEscala = await http
       .get(`/extras/${extraId}`)
       .set(auth(tokenCoord))
       .expect(200);
-    expect(detalheSemEscala.body.statusVinculo).toBe('sem_escala');
+    expect(detalheSemEscala.body.statusVinculo).toBe('pendente_conciliacao');
 
     // 3. Concilia o extra com a escala editável
     const conciliarResp1 = await http

@@ -1105,7 +1105,7 @@ describe('Trocas administrativas (e2e)', () => {
           funcao: 'tecnico', lideranca: false, origemCobertura: 'regular' });
       }
     }
-    await db.collection('escalas').insertMany([escalaDoc, { _id: adjacente, administradorId, ano, mes: mesAnterior ? 2 : 3, status: acao === 'publicação' || acao === 'publicação incompatível' ? 'validada' : 'rascunho', revisao: 1, versaoPublicada: 0, dataCriacao: new Date(), geracao: {} }]);
+    await db.collection('escalas').insertMany([escalaDoc, { _id: adjacente, administradorId, ano, mes: mesAnterior ? 2 : 3, status: acao === 'publicação' || acao === 'publicação incompatível' ? 'validada' : acao.startsWith('extra fronteira') ? 'publicada' : 'rascunho', revisao: 1, versaoPublicada: acao.startsWith('extra fronteira') ? 1 : 0, dataCriacao: new Date(), geracao: {} }]);
     await db.collection('plantoes').insertMany(plantoes);
     await db.collection('profissionaisRelacionados').insertMany(vinculos);
     const plantaoAdjacente = new mongoose.Types.ObjectId();
@@ -1131,14 +1131,16 @@ describe('Trocas administrativas (e2e)', () => {
     }
     if (acao === 'conciliação incompatível') {
       expect(validacaoInicial.impedimentos).toEqual([]);
-      const reserva = await http.post('/extras').set(auth(tokenCoord)).send({ substitutoId: String(profA),
-        setorId: String(setor), data: `${ano}-03-01`, opcao: '12d', funcao: 'enfermeiro', motivo: 'reforco' }).expect(201);
+      const reservaPendente = new mongoose.Types.ObjectId();
+      await db.collection('extrasProgramados').insertOne({ _id: reservaPendente, substitutoId: profA, setorId: setor,
+        data: `${ano}-03-01`, opcao: '12d', situacao: 'programado', funcao: 'enfermeiro', motivo: 'reforco', revisao: 1,
+        escalaId: null, plantaoId: null, plantaoProfissionalId: null, criadoPor: usuarioA });
       const impedida = await http.get(`/trocas/${troca.id}/validacao`).set(auth(tokenCoord)).expect(200);
       expect(impedida.body.impedimentos).toEqual(expect.arrayContaining([expect.objectContaining({ codigo: 'EXTRA_CONFLITANTE' })]));
       await http.post(`/trocas/${troca.id}/aprovar`).set(auth(tokenCoord)).send({ revisaoEsperada: 1, operacaoId: randomUUID() }).expect(422);
-      await http.post(`/extras/${reserva.body._id}/conciliar`).set(auth(tokenCoord)).send({ escalaId: String(adjacente) }).expect(200);
+      await http.post(`/extras/${reservaPendente}/conciliar`).set(auth(tokenCoord)).send({ escalaId: String(adjacente) }).expect(200);
       await http.post(`/trocas/${troca.id}/aprovar`).set(auth(tokenCoord)).send({ revisaoEsperada: 1, operacaoId: randomUUID() }).expect(422);
-      const extra = await db.collection('extrasProgramados').findOne({ _id: new mongoose.Types.ObjectId(reserva.body._id) });
+      const extra = await db.collection('extrasProgramados').findOne({ _id: reservaPendente });
       expect(String(extra?.substitutoId)).toBe(String(profA));
       expect(String((await db.collection('profissionaisRelacionados').findOne({ _id: extra?.plantaoProfissionalId }))?.profissionalId)).toBe(String(profA));
       expect(String((await db.collection('profissionaisRelacionados').findOne({ _id: vb }))!.profissionalId)).toBe(String(profB));
@@ -1287,10 +1289,12 @@ describe('Trocas administrativas (e2e)', () => {
     await db.collection('extrasProgramados').deleteOne({ _id: reservaId });
     let extraParaConciliar = '';
     if (acao === 'conciliação') {
-      const extra = await http.post('/extras').set(auth(tokenCoord)).send({ substitutoId: String(profA),
-        setorId: String(setor), data: `${ano}-03-10`, opcao: '12d', funcao: 'enfermeiro', motivo: 'reforco' });
-      expect({ status: extra.status, body: extra.body }).toMatchObject({ status: 201 });
-      extraParaConciliar = String(extra.body._id);
+      // Extra pendente em um mês ainda em rascunho (o cadastro pela API exige escala publicada).
+      const pendente = new mongoose.Types.ObjectId();
+      await db.collection('extrasProgramados').insertOne({ _id: pendente, substitutoId: profA, setorId: setor,
+        data: `${ano}-03-10`, opcao: '12d', situacao: 'programado', funcao: 'enfermeiro', motivo: 'reforco', revisao: 1,
+        escalaId: null, plantaoId: null, plantaoProfissionalId: null, criadoPor: usuarioA });
+      extraParaConciliar = String(pendente);
       expect((await http.get(`/trocas/${troca.id}/validacao`).set(auth(tokenCoord)).expect(200)).body.impedimentos).toEqual([]);
     }
     let restricaoParaAlterar = '';
@@ -1413,12 +1417,14 @@ describe('Trocas administrativas (e2e)', () => {
       const [resultadoPrimeiro, resultadoSegundo] = await Promise.all([primeira, segunda]);
       interceptacaoAgenda?.mockRestore();
       expect({ status: resultadoPrimeiro.status, body: resultadoPrimeiro.body }).toMatchObject({ status: primeiro === 'aprovação' || acao !== 'inclusão' && !acao.startsWith('extra fronteira') && !acao.startsWith('restrição criar') ? 200 : 201 });
+      // Extra não exige descanso: cadastrado depois da troca aprovada, é aceito mesmo sem o intervalo.
+      const extraAposTroca = primeiro === 'aprovação' && acao.startsWith('extra fronteira');
       expect({ status: resultadoSegundo.status, body: resultadoSegundo.body }).toMatchObject({
-        status: compativel ? primeiro === 'aprovação' && (acao === 'inclusão' || acao.startsWith('restrição criar')) ? 201 : 200 : acao.includes('restrição') && primeiro === 'aprovação' ? 409 : 422,
+        status: extraAposTroca ? 201 : compativel ? primeiro === 'aprovação' && (acao === 'inclusão' || acao.startsWith('restrição criar')) ? 201 : 200 : acao.includes('restrição') && primeiro === 'aprovação' ? 409 : 422,
       });
-      if (!compativel) expect(JSON.stringify(resultadoSegundo.body)).toMatch(/descanso|intervalo insuficiente|indispon|extra/i);
+      if (!compativel && !extraAposTroca) expect(JSON.stringify(resultadoSegundo.body)).toMatch(/descanso|intervalo insuficiente|indispon|extra/i);
       if (acao.startsWith('extra fronteira')) {
-        expect(await db.collection('extrasProgramados').countDocuments({ substitutoId: profA, data: acao === 'extra fronteira 24h' ? `${ano}-02-26` : `${ano}-03-01` })).toBe(primeiro === 'edição' ? 1 : 0);
+        expect(await db.collection('extrasProgramados').countDocuments({ substitutoId: profA, data: acao === 'extra fronteira 24h' ? `${ano}-02-26` : `${ano}-03-01` })).toBe(1);
       }
       const aprovada = primeiro === 'aprovação' || compativel;
       expect(String((await db.collection('profissionaisRelacionados').findOne({ _id: vb }))!.profissionalId)).toBe(String(aprovada ? profA : profB));

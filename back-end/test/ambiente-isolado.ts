@@ -32,6 +32,5 @@ const VARIAVEIS_DA_APLICACAO = [
   'FRONTEND_URL',
 ];
 
-// `OPTIMIZER_PYTHON` não entra na lista: é uma opção do próprio teste de contrato com o otimizador.
 for (const nome of VARIAVEIS_DA_APLICACAO) process.env[nome] = '';
 process.env.NODE_ENV = 'test';

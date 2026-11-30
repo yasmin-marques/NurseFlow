@@ -112,6 +112,7 @@ const MATRIZ: [Metodo, string, Perfil[]][] = [
   // Extras: consulta liberada a qualquer usuário autenticado; mutações só pela Coordenação.
   ['get', '/extras', TODOS],
   ['get', '/extras/resumo', TODOS],
+  ['get', '/extras/cobertura', COORD],
   ['get', '/extras/{id}', TODOS],
   ['post', '/extras', COORD],
   ['patch', '/extras/{id}', COORD],

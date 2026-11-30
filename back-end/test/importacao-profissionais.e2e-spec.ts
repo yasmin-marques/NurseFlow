@@ -248,8 +248,9 @@ describe('Importação de profissionais por planilha (e2e)', () => {
 
       const t = await porCpf(tecnico.cpf);
       expect(t.profissional).toMatchObject({ formacao: 'tecnico', tipoVinculo: 'rpa', status: 'ativo', coren: tecnico[2] });
-      expect(String(t.profissional?.setorId)).toBe(uti.id);
-      expect(String(t.profissional?.subsetorId)).toBe(uti.subsetores.find((s) => s.nome === 'UTI Adulto')!.id);
+      // RPA atua somente em extras: o setor informado na planilha não é vinculado.
+      expect(t.profissional?.setorId ?? null).toBeNull();
+      expect(t.profissional?.subsetorId ?? null).toBeNull();
       expect(t.usuario?.cpf).toBe(tecnico.cpf);
       expect(t.usuario?.senhaTemporaria).toBe(true);
       expect((await porCpf(enfermeiro.cpf)).profissional?.status).toBe('ferias');
@@ -447,6 +448,37 @@ describe('Importação de profissionais por planilha (e2e)', () => {
         espiao.mockRestore();
       }
       expect((await porCpf(t.cpf)).profissional?.status).toBe('ativo');
+    });
+  });
+
+  /** A planilha é montada na tela; a API fornece os dados filtrados que entram nela. */
+  describe('dados para a exportação de profissionais (RF029)', () => {
+    const CAMPOS = ['nome', 'cpf', 'email', 'coren', 'formacao', 'tipoVinculo', 'status'];
+
+    it('entrega os campos da planilha, respeita os filtros e não expõe dados de acesso', async () => {
+      const concursado = novo({ vinculo: 'Concursado' });
+      await importar(await planilha([concursado])).expect(200);
+
+      const todos = await http.get('/profissionais?limit=100&page=1').set(auth()).expect(200);
+      expect(todos.body.meta.total).toBe(await contar());
+      for (const profissional of todos.body.data) {
+        for (const campo of CAMPOS) expect(profissional[campo]).toBeTruthy();
+        expect(JSON.stringify(profissional)).not.toMatch(/senha|hash|token/i);
+      }
+
+      const filtrados = await http.get('/profissionais?tipoVinculo=concursado&status=ativo&limit=100').set(auth()).expect(200);
+      expect(filtrados.body.data.map((item: { coren: string }) => item.coren)).toContain(concursado[2]);
+      expect(filtrados.body.data.every((item: { tipoVinculo: string; status: string }) =>
+        item.tipoVinculo === 'concursado' && item.status === 'ativo')).toBe(true);
+    });
+
+    it('permite a consulta somente à Coordenação', async () => {
+      const tecnico = novo();
+      await importar(await planilha([tecnico])).expect(200);
+      const login = await http.post('/auth/login').send({ email: tecnico[3], senha: 'senha-padrao-teste', perfil: 'tecnico' }).expect(200);
+
+      await http.get('/profissionais').expect(401);
+      await http.get('/profissionais').set({ Authorization: `Bearer ${login.body.accessToken}` }).expect(403);
     });
   });
 });

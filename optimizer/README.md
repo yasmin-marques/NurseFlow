@@ -11,5 +11,10 @@ Serviço FastAPI + Google OR-Tools (CP-SAT) usado **somente** pela API NestJS. N
 
 ```bash
 docker compose -f ../db/docker-compose.yml up -d --build --wait optimizer   # http://localhost:8000
-docker run --rm -v "$PWD:/w" -w /w python:3.12-slim sh -c "pip install -q -r requirements-dev.txt && pytest -q"
+```
+
+Testes (exigem o Docker em execução), a partir da raiz do repositório:
+
+```bash
+npm run test:optimizer
 ```

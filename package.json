@@ -13,10 +13,13 @@
     "db:migrate": "npm --prefix back-end run migrate:up",
     "db:seed": "npm --prefix back-end run seed:coordenacao && npm --prefix back-end run seed:demo",
     "db:setup": "npm run db:migrate && npm run db:seed",
-    "test:back": "npm --prefix back-end test",
+    "test:back": "npm --prefix back-end test -- --runInBand",
     "test:e2e": "npm --prefix back-end run test:e2e",
     "test:front": "npm --prefix front-end test",
-    "test": "npm run test:back && npm run test:e2e && npm run test:front"
+    "test:optimizer": "node scripts/test-optimizer.mjs",
+    "test:unit": "npm run test:back && npm run test:front",
+    "test:system": "npm run test:e2e",
+    "test": "npm run test:unit && npm run test:system"
   },
   "devDependencies": {
     "concurrently": "^9.2.1"

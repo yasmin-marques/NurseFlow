@@ -1330,6 +1330,8 @@ export class ExtrasService {
         escalaId = escalaDoPeriodo?._id ?? null;
       }
       if (options?.validar) {
+        // Antes de proteger a agenda, para um substituto inexistente responder 404 e não conflito.
+        await this.validarElegibilidade(dto, session);
         await protegerAgendas(this.connection, session, [substitutoId]);
         await this.validar(dto, session);
       }

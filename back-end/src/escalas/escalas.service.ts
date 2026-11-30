@@ -764,7 +764,11 @@ export class EscalasService {
         ? await this.profissionaisCitados(preparadas.flatMap((item) => item.dto.equipe.map((membro) => membro.profissionalId)), forcados, session)
         : new Set<string>();
 
+      const originais = await this.plantoes.find({ escalaId: escala._id }).session(session).lean().exec();
+      const originalPorId = new Map(originais.map((plantao) => [String(plantao._id), plantao]));
+
       for (const item of preparadas) {
+        const original = originalPorId.get(String(item.plantaoId));
         if (item.novo) {
           await this.plantoes.create(
             [{
@@ -801,7 +805,7 @@ export class EscalasService {
           if (atualizada.matchedCount !== 1) throw new ConflictException('Um plantão do lote foi alterado por outra operação.');
         }
 
-        await this.substituirEquipe(item.plantaoId, item.dto.equipe, session, emEmergencia);
+        await this.substituirEquipe(item.plantaoId, item.dto.equipe, session, this.mesmoHorario(original, item), emEmergencia);
       }
 
       await this.registrarEdicaoLote(escala, usuario, preparadas, session);
@@ -846,18 +850,33 @@ export class EscalasService {
         },
         { session },
       );
-      await this.substituirEquipe(plantao._id, dto.equipe, session);
+      await this.substituirEquipe(plantao._id, dto.equipe, session, this.mesmoHorario(plantao, preparada));
       await this.registrarEdicao(escala, usuario, 'plantao_editado', plantao._id, session, dto.coberturaReconhecida);
       await this.atualizarPendenciasCobertura(escala, session);
     });
     return this.obter(escalaId);
   }
 
-  /** Regrava a equipe preservando a identidade de quem permanece (extra programado e emergência confirmada). */
+  private mesmoHorario(
+    original: Pick<Plantao, 'setorId' | 'data' | 'horarioInicio' | 'duracaoHoras'> | undefined,
+    alterado: AlteracaoPlantaoPreparada,
+  ): boolean {
+    return original !== undefined &&
+      String(original.setorId) === String(alterado.setorId) &&
+      new Date(original.data).getTime() === alterado.data.getTime() &&
+      original.horarioInicio === alterado.horarioInicio &&
+      original.duracaoHoras === alterado.duracaoHoras;
+  }
+
+  /**
+   * Regrava a equipe preservando o extra programado e a emergência confirmada de quem permanece.
+   * O id do vínculo só é mantido se o plantão não mudou: um id novo faz operações concorrentes revalidarem a agenda.
+   */
   private async substituirEquipe(
     plantaoId: Types.ObjectId,
     equipe: PlantaoDto['equipe'],
     session: ClientSession,
+    manterIds: boolean,
     emEmergencia: ReadonlySet<string> = new Set(),
   ): Promise<void> {
     const atuais = await this.relacionados.find({ plantaoId }).session(session).lean().exec();
@@ -867,11 +886,11 @@ export class EscalasService {
       item.extraProgramadoId && !mantidos.has(String(item.profissionalId)) ? [item.extraProgramadoId] : [],
     );
     await this.relacionados.deleteMany({ plantaoId }, { session });
-    await this.relacionados.insertMany(
+    const inseridos = await this.relacionados.insertMany(
       equipe.map((item) => {
         const atual = atualPorProfissional.get(item.profissionalId);
         return {
-          ...(atual ? { _id: atual._id } : {}),
+          ...(atual && manterIds ? { _id: atual._id } : {}),
           plantaoId,
           profissionalId: new Types.ObjectId(item.profissionalId),
           funcao: item.funcao,
@@ -883,6 +902,15 @@ export class EscalasService {
       }),
       { session },
     );
+    if (!manterIds) {
+      for (const vinculo of inseridos.filter((item) => item.extraProgramadoId)) {
+        await this.extrasProgramados.updateOne(
+          { _id: vinculo.extraProgramadoId },
+          { $set: { plantaoProfissionalId: vinculo._id }, $inc: { revisao: 1 } },
+          { session },
+        );
+      }
+    }
     // Quem saiu da escala deixa o extra programado pendente, para poder ser aplicado de novo ou cancelado.
     if (extrasRetirados.length > 0) {
       await this.extrasProgramados.updateMany(

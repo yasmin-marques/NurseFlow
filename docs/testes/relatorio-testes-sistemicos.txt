@@ -1,28 +1,77 @@
-(node:27960) ExperimentalWarning: VM Modules is an experimental feature and might change at any time
-(Use `node --trace-warnings ...` to show where the warning was created)
-[31m[Nest] 27960  - [39m06/11/2026, 15:05:33 [31m  ERROR[39m [38;5;3m[EscalasService] [39m[31mFalha ao gravar a escala 10/2026: E11000 duplicate key error collection: nurseflow_escalas.profissionaisRelacionados index: plantaoId_1_profissionalId_1 dup key: { plantaoId: ObjectId('6aee16ed52f3b12ed9cef50b'), profissionalId: ObjectId('6aee16eb52f3b12ed9cef49c') }[39m
-[31m[Nest] 27960  - [39m06/11/2026, 15:05:34 [31m  ERROR[39m [38;5;3m[EscalasService] [39m[31mFalha ao gravar a escala 12/2026: E11000 duplicate key error collection: nurseflow_escalas.profissionaisRelacionados index: plantaoId_1_profissionalId_1 dup key: { plantaoId: ObjectId('6aee16ee52f3b12ed9cef577'), profissionalId: ObjectId('6aee16eb52f3b12ed9cef49c') }[39m
-[31m[Nest] 27960  - [39m06/11/2026, 15:05:34 [31m  ERROR[39m [38;5;3m[AllExceptionsFilter] [39m[31mError: indisponível
-    at OtimizadorFalso.otimizador.resolver (/home/ikaro-almeida/Área de trabalho/Facul/Projeto integrado/NurseFlow/NurseFlow/back-end/test/escalas.e2e-spec.ts:1240:50)
-    at EscalasService.gerarPeriodo (/home/ikaro-almeida/Área de trabalho/Facul/Projeto integrado/NurseFlow/NurseFlow/back-end/src/escalas/escalas.service.ts:1642:43)
-    at processTicksAndRejections (node:internal/process/task_queues:104:5)
-    at EscalasService.gerar (/home/ikaro-almeida/Área de trabalho/Facul/Projeto integrado/NurseFlow/NurseFlow/back-end/src/escalas/escalas.service.ts:142:14)
-    at /home/ikaro-almeida/Área de trabalho/Facul/Projeto integrado/NurseFlow/NurseFlow/back-end/node_modules/@nestjs/core/router/router-execution-context.js:68:62
-    at EscalasController.gerar (/home/ikaro-almeida/Área de trabalho/Facul/Projeto integrado/NurseFlow/NurseFlow/back-end/node_modules/@nestjs/core/router/router-proxy.js:6:17)[39m
-[31m[Nest] 27960  - [39m06/11/2026, 15:05:41 [31m  ERROR[39m [38;5;3m[AllExceptionsFilter] [39m[31mError: falha injetada ao persistir eventos
-    at Object.<anonymous> (/home/ikaro-almeida/Área de trabalho/Facul/Projeto integrado/NurseFlow/NurseFlow/back-end/test/trocas.e2e-spec.ts:219:78)
-    at processTicksAndRejections (node:internal/process/task_queues:104:5)[39m
-[31m[Nest] 27960  - [39m06/11/2026, 15:05:41 [31m  ERROR[39m [38;5;3m[AllExceptionsFilter] [39m[31mServiceUnavailableException: Decisões de troca estão desabilitadas até a confirmação de replica set/transações no MongoDB de produção.
-    at TrocasService.exigirTransacoesConfirmadas (/home/ikaro-almeida/Área de trabalho/Facul/Projeto integrado/NurseFlow/NurseFlow/back-end/src/trocas/trocas.service.ts:210:13)
-    at TrocasService.recusar (/home/ikaro-almeida/Área de trabalho/Facul/Projeto integrado/NurseFlow/NurseFlow/back-end/src/trocas/trocas.service.ts:163:10)
-    at TrocasController.recusar (/home/ikaro-almeida/Área de trabalho/Facul/Projeto integrado/NurseFlow/NurseFlow/back-end/src/trocas/trocas.controller.ts:45:25)
-    at /home/ikaro-almeida/Área de trabalho/Facul/Projeto integrado/NurseFlow/NurseFlow/back-end/node_modules/@nestjs/core/router/router-execution-context.js:44:37
-    at processTicksAndRejections (node:internal/process/task_queues:104:5)
-    at /home/ikaro-almeida/Área de trabalho/Facul/Projeto integrado/NurseFlow/NurseFlow/back-end/node_modules/@nestjs/core/router/router-execution-context.js:68:62
-    at TrocasController.recusar (/home/ikaro-almeida/Área de trabalho/Facul/Projeto integrado/NurseFlow/NurseFlow/back-end/node_modules/@nestjs/core/router/router-proxy.js:6:17)[39m
 
-Test Suites: 6 passed, 6 total
-Tests:       105 passed, 105 total
+> nurseflow-back-end@1.0.0 test:e2e
+> cross-env NODE_OPTIONS=--experimental-vm-modules jest --config ./test/jest-e2e.json --runInBand --json --outputFile=C:/Users/yasmi/AppData/Local/Temp/claude/441e75a01553d14e/***/scratchpad/e2e.json
+
+(node:19404) ExperimentalWarning: VM Modules is an experimental feature and might change at any time
+(Use `node --trace-warnings ...` to show where the warning was created)
+[Nest] 19404  - 01/11/2026, 07:00:00   ERROR [AllExceptionsFilter] Error: falha injetada ao persistir eventos
+    at Object.<anonymous> (C:\Users\yasmi\PICC\NurseFlow\back-end\test\trocas.e2e-spec.ts:388:78)
+    at processTicksAndRejections (node:internal/process/task_queues:103:5)
+(node:19404) [MONGOOSE] Warning: mongoose: the `new` option for `findOneAndUpdate()` and `findOneAndReplace()` is deprecated. Use `returnDocument: 'after'` instead.
+(node:19404) [MONGOOSE] Warning: mongoose: the `new` option for `findOneAndUpdate()` and `findOneAndReplace()` is deprecated. Use `returnDocument: 'after'` instead.
+(node:19404) [MONGOOSE] Warning: mongoose: the `new` option for `findOneAndUpdate()` and `findOneAndReplace()` is deprecated. Use `returnDocument: 'after'` instead.
+(node:19404) [MONGOOSE] Warning: mongoose: the `new` option for `findOneAndUpdate()` and `findOneAndReplace()` is deprecated. Use `returnDocument: 'after'` instead.
+[Nest] 19404  - 01/11/2026, 07:00:00   ERROR [AllExceptionsFilter] ServiceUnavailableException: Decisões de troca estão desabilitadas até a confirmação de replica set/transações no MongoDB de produção.
+    at TrocasService.exigirTransacoesConfirmadas (C:\Users\yasmi\PICC\NurseFlow\back-end\src\trocas\trocas.service.ts:322:13)
+    at TrocasService.recusar (C:\Users\yasmi\PICC\NurseFlow\back-end\src\trocas\trocas.service.ts:288:10)
+    at TrocasController.recusar (C:\Users\yasmi\PICC\NurseFlow\back-end\src\trocas\trocas.controller.ts:51:25)
+    at C:\Users\yasmi\PICC\NurseFlow\back-end\node_modules\@nestjs\core\router\router-execution-context.js:44:37
+    at processTicksAndRejections (node:internal/process/task_queues:103:5)
+    at C:\Users\yasmi\PICC\NurseFlow\back-end\node_modules\@nestjs\core\router\router-execution-context.js:68:62
+    at TrocasController.recusar (C:\Users\yasmi\PICC\NurseFlow\back-end\node_modules\@nestjs\core\router\router-proxy.js:6:17)
+(node:19404) [MONGOOSE] Warning: mongoose: the `new` option for `findOneAndUpdate()` and `findOneAndReplace()` is deprecated. Use `returnDocument: 'after'` instead.
+(node:19404) [MONGOOSE] Warning: mongoose: the `new` option for `findOneAndUpdate()` and `findOneAndReplace()` is deprecated. Use `returnDocument: 'after'` instead.
+(node:19404) [MONGOOSE] Warning: mongoose: the `new` option for `findOneAndUpdate()` and `findOneAndReplace()` is deprecated. Use `returnDocument: 'after'` instead.
+(node:19404) [MONGOOSE] Warning: mongoose: the `new` option for `findOneAndUpdate()` and `findOneAndReplace()` is deprecated. Use `returnDocument: 'after'` instead.
+(node:19404) [MONGOOSE] Warning: mongoose: the `new` option for `findOneAndUpdate()` and `findOneAndReplace()` is deprecated. Use `returnDocument: 'after'` instead.
+(node:19404) [MONGOOSE] Warning: mongoose: the `new` option for `findOneAndUpdate()` and `findOneAndReplace()` is deprecated. Use `returnDocument: 'after'` instead.
+[Nest] 19404  - 29/11/2026, 23:51:01   ERROR [AllExceptionsFilter] ServiceUnavailableException: A integração com o Google Agenda não está configurada neste ambiente.
+    at GoogleAgendaService.iniciarConexao (C:\Users\yasmi\PICC\NurseFlow\back-end\src\google-agenda\google-agenda.service.ts:80:13)
+    at GoogleAgendaController.conectar (C:\Users\yasmi\PICC\NurseFlow\back-end\src\google-agenda\google-agenda.controller.ts:39:25)
+    at C:\Users\yasmi\PICC\NurseFlow\back-end\node_modules\@nestjs\core\router\router-execution-context.js:44:37
+    at processTicksAndRejections (node:internal/process/task_queues:103:5)
+    at C:\Users\yasmi\PICC\NurseFlow\back-end\node_modules\@nestjs\core\router\router-execution-context.js:68:62
+    at GoogleAgendaController.conectar (C:\Users\yasmi\PICC\NurseFlow\back-end\node_modules\@nestjs\core\router\router-proxy.js:6:17)
+[Nest] 19404  - 29/11/2026, 23:51:01   ERROR [AllExceptionsFilter] ServiceUnavailableException: A integração com o Google Agenda não está configurada neste ambiente.
+    at GoogleAgendaService.iniciarConexao (C:\Users\yasmi\PICC\NurseFlow\back-end\src\google-agenda\google-agenda.service.ts:80:13)
+    at GoogleAgendaController.conectar (C:\Users\yasmi\PICC\NurseFlow\back-end\src\google-agenda\google-agenda.controller.ts:39:25)
+    at C:\Users\yasmi\PICC\NurseFlow\back-end\node_modules\@nestjs\core\router\router-execution-context.js:44:37
+    at processTicksAndRejections (node:internal/process/task_queues:103:5)
+    at C:\Users\yasmi\PICC\NurseFlow\back-end\node_modules\@nestjs\core\router\router-execution-context.js:68:62
+    at GoogleAgendaController.conectar (C:\Users\yasmi\PICC\NurseFlow\back-end\node_modules\@nestjs\core\router\router-proxy.js:6:17)
+(node:19404) [MONGOOSE] Warning: mongoose: the `new` option for `findOneAndUpdate()` and `findOneAndReplace()` is deprecated. Use `returnDocument: 'after'` instead.
+(node:19404) [MONGOOSE] Warning: mongoose: the `new` option for `findOneAndUpdate()` and `findOneAndReplace()` is deprecated. Use `returnDocument: 'after'` instead.
+(node:19404) [MONGOOSE] Warning: mongoose: the `new` option for `findOneAndUpdate()` and `findOneAndReplace()` is deprecated. Use `returnDocument: 'after'` instead.
+[Nest] 19404  - 29/11/2026, 23:52:00   ERROR [EscalaGeracaoService] Falha ao gravar a escala 10/2026: E11000 duplicate key error collection: nurseflow_escalas.profissionaisRelacionados index: plantaoId_1_profissionalId_1 dup key: { plantaoId: ObjectId('6b0ce4d0078032edeb0f7fed'), profissionalId: ObjectId('6b0ce4cd078032edeb0f7f48') }
+[Nest] 19404  - 29/11/2026, 23:52:03   ERROR [EscalaGeracaoService] Falha ao gravar a escala 12/2026: E11000 duplicate key error collection: nurseflow_escalas.profissionaisRelacionados index: plantaoId_1_profissionalId_1 dup key: { plantaoId: ObjectId('6b0ce4d3078032edeb0f80a3'), profissionalId: ObjectId('6b0ce4cd078032edeb0f7f48') }
+[Nest] 19404  - 29/11/2026, 23:52:03   ERROR [AllExceptionsFilter] Error: indisponível
+    at OtimizadorFalso.otimizador.resolver (C:\Users\yasmi\PICC\NurseFlow\back-end\test\escalas.e2e-spec.ts:1576:50)
+    at EscalaGeracaoService.gerarPeriodo (C:\Users\yasmi\PICC\NurseFlow\back-end\src\escalas\escala-geracao.service.ts:244:43)
+    at processTicksAndRejections (node:internal/process/task_queues:103:5)
+    at EscalaGeracaoService.gerar (C:\Users\yasmi\PICC\NurseFlow\back-end\src\escalas\escala-geracao.service.ts:92:14)
+    at C:\Users\yasmi\PICC\NurseFlow\back-end\node_modules\@nestjs\core\router\router-execution-context.js:68:62
+    at EscalasController.gerar (C:\Users\yasmi\PICC\NurseFlow\back-end\node_modules\@nestjs\core\router\router-proxy.js:6:17)
+[Nest] 19404  - 29/11/2026, 23:52:13   ERROR [AllExceptionsFilter] Error: falha simulada no banco
+    at ProfissionaisService.<anonymous> (C:\Users\yasmi\PICC\NurseFlow\back-end\test\importacao-profissionais.e2e-spec.ts:422:51)
+    at C:\Users\yasmi\PICC\NurseFlow\back-end\node_modules\jest-mock\build\index.js:370:39
+    at ProfissionaisService.<anonymous> (C:\Users\yasmi\PICC\NurseFlow\back-end\node_modules\jest-mock\build\index.js:377:13)
+    at ProfissionaisService.mockConstructor [as criar] (C:\Users\yasmi\PICC\NurseFlow\back-end\node_modules\jest-mock\build\index.js:116:19)
+    at ProfissionaisImportacaoService.cadastrar (C:\Users\yasmi\PICC\NurseFlow\back-end\src\profissionais\importacao\profissionais-importacao.service.ts:332:32)
+    at ProfissionaisImportacaoService.processarLinha (C:\Users\yasmi\PICC\NurseFlow\back-end\src\profissionais\importacao\profissionais-importacao.service.ts:286:19)
+    at processTicksAndRejections (node:internal/process/task_queues:103:5)
+    at ProfissionaisImportacaoService.processar (C:\Users\yasmi\PICC\NurseFlow\back-end\src\profissionais\importacao\profissionais-importacao.service.ts:175:46)
+    at C:\Users\yasmi\PICC\NurseFlow\back-end\src\profissionais\importacao\profissionais-importacao.service.ts:144:21
+    at C:\Users\yasmi\PICC\NurseFlow\back-end\src\common\utils\mongo-transaction.ts:9:16
+    at ClientSession.withTransaction (C:\Users\yasmi\PICC\NurseFlow\back-end\node_modules\mongodb\src\sessions.ts:823:20)
+    at executarTransacao (C:\Users\yasmi\PICC\NurseFlow\back-end\src\common\utils\mongo-transaction.ts:8:5)
+    at ProfissionaisImportacaoService.executar (C:\Users\yasmi\PICC\NurseFlow\back-end\src\profissionais\importacao\profissionais-importacao.service.ts:142:7)
+    at ProfissionaisImportacaoService.confirmar (C:\Users\yasmi\PICC\NurseFlow\back-end\src\profissionais\importacao\profissionais-importacao.service.ts:109:24)
+[Nest] 19404  - 29/11/2026, 23:52:53    WARN [RestricoesService] MongoDB standalone: restrições operam sem transações; decisões de troca exigem replica set.
+(node:19404) [MONGOOSE] Warning: mongoose: the `new` option for `findOneAndUpdate()` and `findOneAndReplace()` is deprecated. Use `returnDocument: 'after'` instead.
+
+Test Suites: 16 passed, 16 total
+Tests:       468 passed, 468 total
 Snapshots:   0 total
-Time:        26.137 s
+Time:        168.911 s, estimated 830 s
 Ran all test suites.
+Test results written to: ..\..\..\AppData\Local\Temp\claude\441e75a01553d14e\a2a3bb16-71d1-44b3-9197-d03204334a48\scratchpad\e2e.json
