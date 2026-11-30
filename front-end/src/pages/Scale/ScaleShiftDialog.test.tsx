@@ -264,6 +264,13 @@ describe('ScaleShiftDialog day team', () => {
     expect(changes[1].equipe).toEqual([{ profissionalId: 'nurse-1', funcao: 'enfermeiro', lideranca: true }])
   })
 
+  it('removes recorded leadership when editing a sector other than Internamento', () => {
+    const members = seedDayMembers([led, night], [], 'sector-1', '2026-06-08')
+      .filter((member) => member.id !== 'tech-1')
+    const changes = buildShiftChanges({ ...base, members, allowLeadership: false })
+    expect(changes[0].equipe).toEqual([{ profissionalId: 'nurse-1', funcao: 'enfermeiro' }])
+  })
+
   it('keeps a replacement attached to the original shift', () => {
     const members = seedDayMembers([led, night], [], 'sector-1', '2026-06-08')
       .filter((member) => member.id !== 'tech-1')

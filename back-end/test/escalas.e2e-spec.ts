@@ -366,11 +366,12 @@ describe('Geração automática de escalas (e2e)', () => {
       const plantaoDaUti = res.body.plantoes.find((p: { setor: { id: string } }) => p.setor.id === setorA);
       const plantaoDaEmergencia = res.body.plantoes.find((p: { setor: { id: string }; tipo: string }) => p.setor.id === setorB && p.tipo === 'regular');
       expect(plantaoDaEmergencia.profissionais.map((p: { id: string }) => p.id)).toEqual([idEnfB]);
+      expect(plantaoDaEmergencia.profissionais[0].lideranca).toBe(false);
       expect(plantaoDaUti.profissionais[0]).toMatchObject({
         id: idEnf,
         nome: 'Ana Souza',
         formacao: 'enfermeiro',
-        lideranca: true,
+        lideranca: false,
         origemCobertura: 'regular',
       });
       // As pendências são recalculadas a partir do que foi persistido (não da lista do solver):
@@ -464,7 +465,7 @@ describe('Geração automática de escalas (e2e)', () => {
         opcao: '24h',
         tipo: 'extra',
         equipe: [
-          { profissionalId: idEnf, funcao: 'enfermeiro', lideranca: true, origemCobertura: 'restricao' },
+          { profissionalId: idEnf, funcao: 'enfermeiro', origemCobertura: 'restricao' },
           { profissionalId: idTec, funcao: 'tecnico' },
         ],
       };
@@ -476,7 +477,7 @@ describe('Geração automática de escalas (e2e)', () => {
       plantaoManualId = criado.body.plantoes.find((p: { data: string; setor: { id: string } }) => p.data === '2026-10-14' && p.setor.id === setorA).id;
       expect(criado.body.plantoes.find((p: { id: string }) => p.id === plantaoManualId).profissionais).toEqual(
         expect.arrayContaining([
-          expect.objectContaining({ id: idEnf, lideranca: true, origemCobertura: 'restricao' }),
+          expect.objectContaining({ id: idEnf, lideranca: false, origemCobertura: 'restricao' }),
           expect.objectContaining({ id: idTec, lideranca: false, origemCobertura: 'regular' }),
         ]),
       );
@@ -497,12 +498,27 @@ describe('Geração automática de escalas (e2e)', () => {
           tipo: 'extra',
           coberturaReconhecida: true,
           equipe: [
-            { profissionalId: idEnf, funcao: 'enfermeiro', lideranca: true },
+            { profissionalId: idEnf, funcao: 'enfermeiro' },
             { profissionalId: idTec, funcao: 'tecnico' },
           ],
         })
         .expect(422);
       expect(emSetorAlheio.body.erros.join(' ')).toMatch(/pertence ao setor UTI e não pode ser escalado no setor Emergência/);
+
+      const chefeNaEmergencia = await http
+        .post(`/escalas/${escalaId}/plantoes`)
+        .set(auth(tokenCoord))
+        .send({
+          revisaoEsperada: criado.body.escala.revisao,
+          setorId: setorB,
+          data: '2026-10-16',
+          opcao: '24h',
+          tipo: 'extra',
+          coberturaReconhecida: true,
+          equipe: [{ profissionalId: idEnfB, funcao: 'enfermeiro', lideranca: true }],
+        })
+        .expect(422);
+      expect(chefeNaEmergencia.body.message).toMatch(/chefe geral.*Internamento/i);
 
       const editado = await http
         .patch(`/escalas/${escalaId}/plantoes/${plantaoManualId}`)
@@ -515,7 +531,7 @@ describe('Geração automática de escalas (e2e)', () => {
           tipo: 'extra',
           coberturaReconhecida: true,
           equipe: [
-            { profissionalId: idEnfB, funcao: 'enfermeiro', lideranca: true, origemCobertura: 'restricao' },
+            { profissionalId: idEnfB, funcao: 'enfermeiro', origemCobertura: 'restricao' },
             { profissionalId: idTecB, funcao: 'tecnico' },
           ],
         })
@@ -618,7 +634,7 @@ describe('Geração automática de escalas (e2e)', () => {
       const criada = await http.post('/escalas').set(auth(tokenCoord)).send({ ano: 2030, mes: 1 }).expect(201);
       const escalaIdLote = criada.body.escala.id as string;
       const equipe: { profissionalId: string; funcao: string; lideranca?: boolean }[] = [
-        { profissionalId: idEnf, funcao: 'enfermeiro', lideranca: true },
+        { profissionalId: idEnf, funcao: 'enfermeiro' },
         { profissionalId: idTec, funcao: 'tecnico' },
       ];
       const equipeSemChefe = equipe.map(({ lideranca: _lideranca, ...membro }) => membro);
@@ -696,10 +712,10 @@ describe('Geração automática de escalas (e2e)', () => {
       expect(salva.body.escala.revisao).toBe(plantaoExistente.body.escala.revisao + 1);
       expect(salva.body.plantoes).toHaveLength(2);
       const chefeSalvo = salva.body.plantoes.find((plantao: { id: string }) => plantao.id === plantaoExistenteId).profissionais;
-      expect(chefeSalvo).toEqual(expect.arrayContaining([expect.objectContaining({ id: idEnf, lideranca: true })]));
+      expect(chefeSalvo).toEqual(expect.arrayContaining([expect.objectContaining({ id: idEnf, lideranca: false })]));
       const relido = await http.get(`/escalas/${escalaIdLote}`).set(auth(tokenCoord)).expect(200);
       expect(relido.body.plantoes.find((plantao: { id: string }) => plantao.id === plantaoExistenteId).profissionais)
-        .toEqual(expect.arrayContaining([expect.objectContaining({ id: idEnf, lideranca: true })]));
+        .toEqual(expect.arrayContaining([expect.objectContaining({ id: idEnf, lideranca: false })]));
       expect(salva.body.plantoes.find((plantao: { id: string }) => plantao.id === plantaoExistenteId).data).toBe('2030-01-04');
       expect(await colecao('plantoes').countDocuments({ escalaId: new mongoose.Types.ObjectId(escalaIdLote) })).toBe(2);
       expect(await colecao('profissionaisRelacionados').countDocuments({

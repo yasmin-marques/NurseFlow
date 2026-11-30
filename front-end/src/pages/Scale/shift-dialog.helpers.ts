@@ -87,6 +87,7 @@ export function buildShiftChanges(input: {
   sectorShifts: readonly ScheduledShift[]
   members: readonly DayMember[]
   formationOf: (id: string) => 'enfermeiro' | 'tecnico'
+  allowLeadership?: boolean
 }): ShiftBatchChange[] {
   const changes: ShiftBatchChange[] = []
   const shifts = input.sectorShifts.map((shift) => ({ shift, option: optionForShift(shift) }))
@@ -103,7 +104,7 @@ export function buildShiftChanges(input: {
       equipe: team.map((member) => ({
         profissionalId: member.id,
         funcao: input.formationOf(member.id),
-        ...(member.leader ? { lideranca: true } : {}),
+        ...(input.allowLeadership !== false && member.leader ? { lideranca: true } : {}),
       })),
       ...(existing ? { plantaoId: existing.id } : {}),
     })
