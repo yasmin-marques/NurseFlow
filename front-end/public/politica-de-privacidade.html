@@ -1,281 +1,90 @@
 <!doctype html>
 <html lang="pt-BR">
-  <head>
-    <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Política de Privacidade — NurseFlow</title>
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link
-      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap"
-      rel="stylesheet"
-    />
-    <style>
-      *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Política de Privacidade — NurseFlow</title>
+<meta name="description" content="Política de Privacidade do NurseFlow e tratamento de dados na integração com o Google Agenda.">
+<style>
+*,*::before,*::after{box-sizing:border-box}body{margin:0;font-family:Inter,system-ui,sans-serif;background:#fafaf7;color:#252925;line-height:1.7}header{background:#fff;border-bottom:1px solid #e4e8e1;padding:0 1.5rem}header .inner{max-width:760px;margin:auto;height:64px;display:flex;align-items:center;gap:.75rem}.logo-mark{width:36px;height:36px;background:#2f7d32;border-radius:10px;display:grid;place-items:center}.logo-mark svg{width:20px;height:20px;fill:none;stroke:#fff;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}.brand{font-weight:700}main{max-width:760px;margin:auto;padding:3rem 1.5rem 5rem}.eyebrow{font-size:.75rem;font-weight:600;text-transform:uppercase;letter-spacing:.1em;color:#2f7d32}h1{font-size:2rem;line-height:1.2;letter-spacing:-.03em;margin:.5rem 0}.updated{font-size:.875rem;color:#626962;margin-bottom:2.5rem}h2{font-size:1.125rem;margin:2rem 0 .75rem}h3{font-size:1rem;margin:1.25rem 0 .5rem}p,li{font-size:.9375rem;color:#3a3e3a}p{margin:0 0 1rem}ul{padding-left:1.25rem}li{margin-bottom:.4rem}a{color:#256729;overflow-wrap:anywhere}code{overflow-wrap:anywhere}.highlight-box{background:#f1f5ec;border-left:3px solid #2f7d32;border-radius:0 8px 8px 0;padding:1rem 1.25rem;margin:1.25rem 0}.highlight-box p:last-child{margin:0}footer{text-align:center;padding:2rem 1rem;font-size:.8125rem;color:#626962;border-top:1px solid #e4e8e1}hr{border:0;border-top:1px solid #e4e8e1}
+</style>
+</head>
+<body>
+<header><div class="inner"><div class="logo-mark" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/></svg></div><span class="brand">NurseFlow</span></div></header>
+<main>
+<p class="eyebrow">Transparência e Privacidade</p><h1>Política de Privacidade</h1><p class="updated">Última atualização: 3 de dezembro de 2026</p><hr>
+<p>O <strong>NurseFlow</strong> é um sistema de gestão de escalas de enfermagem que auxilia instituições de saúde e seus profissionais no planejamento, acompanhamento e comunicação de plantões. Esta política explica o tratamento de dados pessoais no sistema e, especificamente, na integração opcional com o Google Agenda.</p>
+<h2>1. Dados pessoais coletados pelo NurseFlow</h2>
+<ul><li>Dados cadastrais: nome completo, CPF e e-mail.</li><li>Dados profissionais: vínculo empregatício, cargo e setor de atuação.</li><li>Dados de escala: disponibilidade, restrições de plantão, férias, ausências e registros de plantões.</li><li>Registros de autenticação e atividade no sistema.</li></ul>
+<p>Essas informações são fornecidas pelos profissionais ou pela instituição responsável pelo cadastro, ou geradas durante a utilização do sistema. Os dados são utilizados para administrar escalas, comunicar alterações, controlar o acesso e disponibilizar as funcionalidades do NurseFlow.</p>
+<h2>2. Integração opcional com o Google Agenda</h2>
+<p>A conexão é iniciada pelo usuário e autorizada mediante OAuth 2.0 do Google. Sua finalidade é sincronizar os plantões registrados no NurseFlow com a agenda do profissional.</p>
+<h3>2.1. Permissão solicitada e dados acessados</h3>
+<p>O escopo <code>https://www.googleapis.com/auth/calendar.events</code> concede permissão técnica para consultar e editar eventos nas agendas às quais a conta autorizada possui acesso, conforme as permissões dessa conta. O NurseFlow limita a utilização dessa autorização à sincronização de seus plantões.</p>
+<p>Para essa integração, são tratados os tokens de autorização fornecidos pelo Google e os dados dos eventos relacionados aos plantões, como seus identificadores, títulos, horários de início e término e demais informações necessárias à sincronização.</p>
+<p>O NurseFlow não utiliza a autorização para importar ou analisar compromissos pessoais não relacionados às escalas. A conexão não autoriza acesso ao Gmail ou ao Google Drive por meio desse escopo.</p>
+<h3>2.2. Finalidade do uso dos dados do Google</h3>
+<ul><li>Criar eventos correspondentes aos plantões.</li><li>Atualizar os eventos sincronizados quando ocorrerem alterações na escala.</li><li>Remover eventos sincronizados quando os plantões forem cancelados.</li><li>Manter a autorização necessária para realizar a sincronização enquanto a integração estiver ativa.</li></ul>
+<p>As informações de plantão necessárias à criação ou atualização dos eventos são enviadas ao Google Agenda. Os dados obtidos do Google não são utilizados para publicidade, comercialização de informações, criação de perfis publicitários ou treinamento de modelos de inteligência artificial.</p>
+<h3>2.3. Compartilhamento e divulgação dos dados do Google</h3>
+<p>Os dados obtidos pela API do Google são utilizados para prestar a funcionalidade de sincronização solicitada pelo usuário. Não são vendidos nem disponibilizados a anunciantes, corretores de dados ou terceiros para finalidades próprias de marketing. Eventual tratamento por prestadores de infraestrutura estritamente necessários à operação deve observar as restrições de finalidade, confidencialidade e segurança aplicáveis. A divulgação exigida por lei será limitada ao necessário e às hipóteses permitidas pela política do Google.</p>
+<div class="highlight-box"><p>O uso e a transferência de informações recebidas das APIs do Google pelo NurseFlow estão sujeitos à <a href="https://developers.google.com/terms/api-services-user-data-policy">Política de Dados de Usuários dos Serviços de API do Google</a>, incluindo os requisitos de Uso Limitado (Limited Use), e à <a href="https://developers.google.com/workspace/workspace-api-user-data-developer-policy">Política de Dados de Usuários e Desenvolvedores do Google Workspace</a>.</p></div>
+<h2>3. Compartilhamento dos demais dados pessoais</h2>
+<p>Os dados cadastrais e profissionais são disponibilizados aos usuários autorizados da instituição conforme suas responsabilidades no gerenciamento das escalas. O tratamento necessário à integração com o Google Agenda ocorre quando o profissional autoriza a conexão. Não comercializamos dados pessoais para fins publicitários.</p>
+<h2>4. Armazenamento e segurança</h2>
+<p>Os dados são armazenados em banco de dados com controle de acesso. A comunicação entre navegador e servidor é protegida por HTTPS. Os tokens de acesso ao Google são armazenados com criptografia no servidor e não são expostos à interface do usuário.</p>
+<p>Essas medidas buscam reduzir o risco de acesso, alteração, divulgação ou perda não autorizados. O acesso aos dados deve ser limitado às pessoas e serviços necessários à operação das funcionalidades autorizadas.</p>
+<h2>5. Retenção e exclusão de dados</h2>
+<h3>5.1. Dados da integração com o Google</h3>
+<p>Os tokens e referências de eventos devem ser conservados apenas enquanto forem necessários à sincronização autorizada. Ao desconectar a integração, o usuário pode solicitar a remoção dos tokens e referências armazenados pelo NurseFlow. A autorização também pode ser revogada diretamente nas configurações da conta Google.</p>
+<p>A revogação da autorização interrompe a capacidade de realizar novas operações autorizadas na agenda, mas não equivale necessariamente à exclusão dos dados já armazenados pelo NurseFlow nem dos eventos já existentes no Google Agenda. O usuário pode remover esses eventos diretamente na sua agenda e solicitar a exclusão dos dados de integração mantidos pelo NurseFlow.</p>
+<h3>5.2. Dados cadastrais e históricos</h3>
+<p>Os registros profissionais e de escalas são mantidos durante o período necessário à gestão institucional. Registros de profissionais desativados podem ser conservados para atender à finalidade histórica das escalas e às obrigações legais aplicáveis. Solicitações de exclusão são analisadas conforme a finalidade e as obrigações de retenção pertinentes.</p>
+<h2>6. Como revogar o acesso e solicitar exclusão</h2>
+<ol><li>Acesse <a href="https://myaccount.google.com/permissions">as permissões da sua conta Google</a> e localize o NurseFlow.</li><li>Remova a autorização concedida ao aplicativo. Caso utilize a opção de desconexão do NurseFlow, também poderá iniciar o desligamento da integração por ela.</li><li>Para solicitar a exclusão dos dados armazenados pelo NurseFlow, entre em contato pelo canal indicado na seção 8 e informe a conta vinculada e quais dados deseja excluir. Não envie senhas ou tokens.</li></ol>
+<p>O atendimento poderá solicitar confirmação da identidade do titular antes de processar a solicitação. A resposta observará os prazos e condições legais aplicáveis.</p>
+<h2>7. Direitos dos titulares e LGPD</h2>
+<p>Nos termos da Lei nº 13.709/2018, os titulares podem solicitar confirmação do tratamento, acesso, correção, informações sobre compartilhamento, anonimização, bloqueio ou exclusão quando cabíveis, portabilidade nos termos da regulamentação e revogação do consentimento quando essa for a base legal aplicável.</p>
+<p>O tratamento relacionado à gestão de escalas depende das finalidades e bases legais aplicáveis à instituição responsável. A autorização da integração com o Google Agenda é opcional e pode ser revogada pelo usuário.</p>
+<h2>8. Responsável e contato</h2>
+<!-- PENDÊNCIA ANTES DA PUBLICAÇÃO: inserir o nome real do responsável e o e-mail público de suporte. -->
+<h2>8. Responsável e contato</h2>
 
-      body {
-        font-family: 'Inter', ui-sans-serif, system-ui, sans-serif;
-        background: #fafaf7;
-        color: #252925;
-        line-height: 1.7;
-      }
+<p>
+  O NurseFlow é desenvolvido e mantido por
+  <strong>Antônio Kauã Silva Barros</strong>,
+  responsável pela administração e manutenção do sistema.
+</p>
 
-      header {
-        background: #ffffff;
-        border-bottom: 1px solid #e4e8e1;
-        padding: 0 1.5rem;
-      }
+<p>
+  Para dúvidas sobre esta Política de Privacidade,
+  tratamento de dados pessoais, integração com o Google Agenda,
+  revogação de permissões ou solicitação de exclusão de dados,
+  utilize o seguinte canal de atendimento:
+</p>
 
-      header .inner {
-        max-width: 760px;
-        margin: 0 auto;
-        height: 64px;
-        display: flex;
-        align-items: center;
-        gap: 0.75rem;
-      }
+<ul>
+  <li>
+    <strong>Responsável:</strong> Antônio Kauã Silva Barros
+  </li>
+  <li>
+    <strong>E-mail:</strong>
+    <a href="mailto:kauafreela@gmail.com">kauafreela@gmail.com</a>
+  </li>
+  <li>
+    <strong>Site:</strong>
+    <a href="https://nurseflow-frontend.onrender.com/">nurseflow-frontend.onrender.com/</a>
+  </li>
+</ul>
 
-      header .logo-mark {
-        width: 36px;
-        height: 36px;
-        background: #2f7d32;
-        border-radius: 10px;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-      }
+<p>
+  As solicitações relacionadas à privacidade e à exclusão
+  de dados pessoais, incluindo informações obtidas por meio
+  das APIs do Google, serão recebidas e analisadas pelo
+  responsável pelo sistema.
+</p>
 
-      header .logo-mark svg {
-        width: 20px;
-        height: 20px;
-        fill: none;
-        stroke: #ffffff;
-        stroke-width: 2;
-        stroke-linecap: round;
-        stroke-linejoin: round;
-      }
-
-      header .brand {
-        font-size: 1rem;
-        font-weight: 700;
-        color: #252925;
-        letter-spacing: -0.02em;
-      }
-
-      main {
-        max-width: 760px;
-        margin: 0 auto;
-        padding: 3rem 1.5rem 5rem;
-      }
-
-      .eyebrow {
-        font-size: 0.75rem;
-        font-weight: 600;
-        text-transform: uppercase;
-        letter-spacing: 0.1em;
-        color: #2f7d32;
-        margin-bottom: 0.75rem;
-      }
-
-      h1 {
-        font-size: 2rem;
-        font-weight: 700;
-        letter-spacing: -0.03em;
-        line-height: 1.2;
-        color: #252925;
-        margin-bottom: 0.5rem;
-      }
-
-      .updated {
-        font-size: 0.875rem;
-        color: #747a73;
-        margin-bottom: 2.5rem;
-      }
-
-      .divider {
-        height: 1px;
-        background: #e4e8e1;
-        margin-bottom: 2.5rem;
-      }
-
-      h2 {
-        font-size: 1.125rem;
-        font-weight: 600;
-        color: #252925;
-        margin-top: 2.25rem;
-        margin-bottom: 0.75rem;
-      }
-
-      p {
-        font-size: 0.9375rem;
-        color: #3a3e3a;
-        margin-bottom: 1rem;
-      }
-
-      ul {
-        margin: 0 0 1rem 1.25rem;
-      }
-
-      li {
-        font-size: 0.9375rem;
-        color: #3a3e3a;
-        margin-bottom: 0.4rem;
-      }
-
-      .highlight-box {
-        background: #f1f5ec;
-        border-left: 3px solid #2f7d32;
-        border-radius: 0 8px 8px 0;
-        padding: 1rem 1.25rem;
-        margin: 1.25rem 0;
-      }
-
-      .highlight-box p {
-        margin: 0;
-        font-size: 0.9rem;
-        color: #3a3e3a;
-      }
-
-      a {
-        color: #2f7d32;
-        text-decoration: none;
-      }
-
-      a:hover {
-        text-decoration: underline;
-      }
-
-      footer {
-        text-align: center;
-        padding: 2rem 1rem;
-        font-size: 0.8125rem;
-        color: #747a73;
-        border-top: 1px solid #e4e8e1;
-      }
-    </style>
-  </head>
-  <body>
-    <header>
-      <div class="inner">
-        <div class="logo-mark">
-          <svg viewBox="0 0 24 24">
-            <path d="M12 2L2 7l10 5 10-5-10-5z"/>
-            <path d="M2 17l10 5 10-5"/>
-            <path d="M2 12l10 5 10-5"/>
-          </svg>
-        </div>
-        <span class="brand">NurseFlow</span>
-      </div>
-    </header>
-
-    <main>
-      <p class="eyebrow">Transparência e Privacidade</p>
-      <h1>Política de Privacidade</h1>
-      <p class="updated">Última atualização: dezembro de 2025</p>
-      <div class="divider"></div>
-
-      <p>
-        O <strong>NurseFlow</strong> é um sistema de gestão de escalas de enfermagem
-        desenvolvido para facilitar o planejamento e a comunicação de plantões em
-        instituições de saúde. Esta Política de Privacidade descreve como coletamos,
-        usamos e protegemos as informações dos usuários.
-      </p>
-
-      <h2>1. Informações que coletamos</h2>
-      <p>Para o funcionamento do sistema, coletamos:</p>
-      <ul>
-        <li>Nome completo, CPF e e-mail dos profissionais cadastrados</li>
-        <li>Vínculo empregatício, cargo e setor de atuação</li>
-        <li>Disponibilidade, restrições de plantão e registro de férias/ausências</li>
-        <li>Registros de autenticação e atividade dentro do sistema</li>
-      </ul>
-
-      <h2>2. Integração com o Google Agenda</h2>
-      <p>
-        O NurseFlow oferece integração opcional com o Google Agenda. Ao conectar
-        sua conta, o sistema solicita permissão para:
-      </p>
-      <ul>
-        <li>Criar eventos de plantão no seu Google Agenda pessoal</li>
-        <li>Atualizar esses eventos quando houver mudanças na escala</li>
-        <li>Remover eventos quando um plantão for cancelado ou alterado</li>
-      </ul>
-
-      <div class="highlight-box">
-        <p>
-          O NurseFlow acessa <strong>apenas os eventos que ele próprio criou</strong>.
-          Não lemos, copiamos nem modificamos nenhum outro evento da sua agenda.
-          O escopo utilizado é <code>calendar.events</code>, que não concede acesso
-          às configurações da sua conta Google nem a outros dados.
-        </p>
-      </div>
-
-      <p>
-        O token de acesso ao Google Agenda é armazenado de forma segura e utilizado
-        exclusivamente para sincronizar os seus plantões. Você pode revogar essa
-        autorização a qualquer momento — tanto pelo NurseFlow quanto diretamente
-        em <a href="https://myaccount.google.com/permissions" target="_blank" rel="noopener">myaccount.google.com/permissions</a>.
-      </p>
-
-      <h2>3. Como usamos as informações</h2>
-      <p>As informações coletadas são utilizadas exclusivamente para:</p>
-      <ul>
-        <li>Geração e gerenciamento de escalas de plantão</li>
-        <li>Notificação de trocas, publicações e alterações na escala</li>
-        <li>Sincronização de plantões com o Google Agenda (quando autorizado)</li>
-        <li>Controle de acesso e autenticação dos usuários</li>
-      </ul>
-      <p>
-        Não vendemos, compartilhamos nem transferimos dados pessoais a terceiros
-        para fins comerciais ou publicitários.
-      </p>
-
-      <h2>4. Armazenamento e segurança</h2>
-      <p>
-        Os dados são armazenados em banco de dados seguro, com acesso restrito
-        aos administradores da instituição. O tráfego entre o navegador e o
-        servidor é protegido por criptografia (HTTPS). Tokens de acesso ao Google
-        são armazenados com criptografia e nunca são expostos ao lado do cliente.
-      </p>
-
-      <h2>5. Retenção e exclusão de dados</h2>
-      <p>
-        Os dados de profissionais desativados são mantidos para fins históricos
-        da escala. A instituição administradora pode solicitar a exclusão de
-        dados a qualquer momento entrando em contato conosco.
-      </p>
-
-      <h2>6. Direitos dos usuários</h2>
-      <p>Você tem o direito de:</p>
-      <ul>
-        <li>Acessar e corrigir seus dados cadastrais (via perfil do sistema)</li>
-        <li>Revogar a integração com o Google Agenda a qualquer momento</li>
-        <li>Solicitar a exclusão dos seus dados pessoais</li>
-      </ul>
-
-      <h2>7. Conformidade com a LGPD</h2>
-      <p>
-        O NurseFlow respeita a Lei Geral de Proteção de Dados (Lei n.º 13.709/2018).
-        O tratamento dos dados possui base legal legítima — execução de contrato
-        entre a instituição de saúde e seus profissionais —, e os dados são
-        tratados com as medidas técnicas e organizacionais adequadas.
-      </p>
-
-      <h2>8. Contato</h2>
-      <p>
-        Em caso de dúvidas sobre esta política ou sobre o tratamento dos seus dados,
-        entre em contato com a equipe NurseFlow pelo e-mail de suporte fornecido
-        pela sua instituição ou pelo e-mail cadastrado no Google Cloud Console do projeto.
-      </p>
-
-      <p style="margin-top: 2rem; font-size: 0.875rem; color: #747a73;">
-        Esta política pode ser atualizada periodicamente. Usuários serão notificados
-        em caso de alterações relevantes.
-      </p>
-    </main>
-
-    <footer>
-      &copy; 2025 NurseFlow. Todos os direitos reservados.
-    </footer>
-  </body>
-</html>
+<h2>9. Alterações nesta política</h2>
+<p>Esta política poderá ser atualizada para refletir mudanças nas funcionalidades, nas práticas de tratamento ou nos requisitos legais. A data de atualização será indicada no início da página.</p>
+</main><footer>&copy; 2026 NurseFlow. Todos os direitos reservados.</footer>
+</body></html>
