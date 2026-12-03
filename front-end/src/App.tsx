@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { LandingPage } from './pages/Landing/LandingPage'
 import { AppLayout } from './components/layout/AppLayout'
 import { NAV_ITEMS, type NavItemId } from './components/layout/navItems'
 import { OverviewPage } from './pages/Overview/OverviewPage'
@@ -27,6 +28,7 @@ import { NotificationsPage } from './pages/Notifications/NotificationsPage'
 function App() {
   const [user, setUser] = useState<SessionUser | null>(null)
   const [checkingSession, setCheckingSession] = useState(true)
+  const [showLanding, setShowLanding] = useState(true)
   const [activeItem, setActiveItem] = useState<NavItemId>(() =>
     window.location.pathname === '/extras' ? 'extras' : 'visao-geral',
   )
@@ -77,6 +79,7 @@ function App() {
   }
 
   if (checkingSession) return null
+  if (!user && showLanding) return <LandingPage onEnter={() => setShowLanding(false)} />
   if (!user) return <LoginPage onLogin={setUser} />
 
   const initials = user.nome
