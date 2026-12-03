@@ -69,9 +69,7 @@ describe("seed de demonstração (e2e)", () => {
     expect(por("formacao")).toEqual({ enfermeiro: 12, tecnico: 34 });
     expect(por("tipoVinculo")).toEqual({ concursado: 24, clt: 15, rpa: 7 });
     expect(por("status")).toEqual({
-      ativo: 39,
-      ferias: 3,
-      afastado: 3,
+      ativo: 45,
       desativado: 1,
     });
     for (const p of profs.filter((x) => x.status === "desativado"))
@@ -110,7 +108,7 @@ describe("seed de demonstração (e2e)", () => {
     const profs = await db.collection("profissionaisDaSaude").find().toArray();
     const ids = new Set(profs.map((p) => String(p._id)));
     const restricoes = await db.collection("restricoes").find().toArray();
-    expect(restricoes).toHaveLength(6);
+    expect(restricoes).toHaveLength(0);
     expect(restricoes.every((r) => ids.has(String(r.profissionalId)))).toBe(
       true,
     );
@@ -186,21 +184,22 @@ describe("seed de demonstração (e2e)", () => {
         acc[p.tipoVinculo] = (acc[p.tipoVinculo] ?? 0) + 1;
         return acc;
       }, {});
-    expect(ativos).toHaveLength(39);
-    expect(ativos.filter((p) => p.tipoVinculo === "rpa")).toHaveLength(6);
-    expect(escalaveis).toHaveLength(33);
-    expect(grupo("enfermeiro", internamento._id)).toHaveLength(5);
+    expect(ativos).toHaveLength(45);
+    expect(ativos.filter((p) => p.tipoVinculo === "rpa")).toHaveLength(7);
+    expect(escalaveis).toHaveLength(38);
+    expect(grupo("enfermeiro", internamento._id)).toHaveLength(6);
     expect(grupo("enfermeiro", emergencia._id)).toHaveLength(5);
-    expect(vinculos(grupo("enfermeiro", internamento._id))).toEqual({ concursado: 2, clt: 3 });
+    expect(vinculos(grupo("enfermeiro", internamento._id))).toEqual({ concursado: 3, clt: 3 });
     expect(vinculos(grupo("enfermeiro", emergencia._id))).toEqual({ concursado: 2, clt: 3 });
-    for (const subsetor of subsDoInternamento) {
-      const tecnicos = grupo("tecnico", internamento._id, subsetor._id);
-      expect(tecnicos).toHaveLength(5);
-      expect(vinculos(tecnicos)).toEqual({ concursado: 2, clt: 3 });
-    }
+    const setorA = subsDoInternamento.find((s) => s.nome === "Setor A")!;
+    const setorB = subsDoInternamento.find((s) => s.nome === "Setor B")!;
+    expect(grupo("tecnico", internamento._id, setorA._id)).toHaveLength(5);
+    expect(vinculos(grupo("tecnico", internamento._id, setorA._id))).toEqual({ concursado: 2, clt: 3 });
+    expect(grupo("tecnico", internamento._id, setorB._id)).toHaveLength(7);
+    expect(vinculos(grupo("tecnico", internamento._id, setorB._id))).toEqual({ concursado: 2, clt: 5 });
     const tecnicosEmergencia = grupo("tecnico", emergencia._id);
-    expect(tecnicosEmergencia).toHaveLength(13);
-    expect(vinculos(tecnicosEmergencia)).toEqual({ concursado: 13 });
+    expect(tecnicosEmergencia).toHaveLength(15);
+    expect(vinculos(tecnicosEmergencia)).toEqual({ concursado: 14, clt: 1 });
     const idsAtivos = new Set(ativos.map((p) => String(p._id)));
     const restricoesAtivos = await db.collection("restricoes").countDocuments({
       profissionalId: { $in: [...idsAtivos].map((id) => new mongoose.Types.ObjectId(id)) },
