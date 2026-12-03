@@ -9,22 +9,22 @@ const PEOPLE = [
   ['daniela', 'Daniela Ferreira Alves', 'tecnico', 'concursado', 'ativo', 'CE-10004'],
   ['eduardo', 'Eduardo Souza Martins', 'tecnico', 'clt', 'ativo', 'CE-10005'],
   ['fernanda', 'Fernanda Ribeiro Dias', 'tecnico', 'rpa', 'ativo', 'CE-10006'],
-  ['gabriela', 'Gabriela Nunes Pinto', 'enfermeiro', 'concursado', 'ferias', 'CE-10007'],
-  ['henrique', 'Henrique Oliveira Melo', 'tecnico', 'clt', 'afastado', 'CE-10008'],
+  ['gabriela', 'Gabriela Nunes Pinto', 'enfermeiro', 'concursado', 'ativo', 'CE-10007'],
+  ['henrique', 'Henrique Oliveira Melo', 'tecnico', 'clt', 'ativo', 'CE-10008'],
   ['isabela', 'Isabela Castro Freitas', 'tecnico', 'concursado', 'ativo', 'CE-10009'],
   ['joao', 'João Pedro Barbosa', 'enfermeiro', 'concursado', 'ativo', 'CE-10010'],
   ['karina', 'Karina Azevedo Lopes', 'tecnico', 'clt', 'ativo', 'CE-10011'],
   ['leonardo', 'Leonardo Teixeira Gomes', 'tecnico', 'rpa', 'ativo', 'CE-10012'],
-  ['mariana', 'Mariana Cardoso Braga', 'tecnico', 'clt', 'ferias', 'CE-10013'],
-  ['nicolas', 'Nicolas Araujo Prado', 'tecnico', 'concursado', 'afastado', 'CE-10014'],
-  ['olivia', 'Olivia Santana Reis', 'tecnico', 'rpa', 'afastado', 'CE-10015'],
+  ['mariana', 'Mariana Cardoso Braga', 'tecnico', 'clt', 'ativo', 'CE-10013'],
+  ['nicolas', 'Nicolas Araujo Prado', 'tecnico', 'concursado', 'ativo', 'CE-10014'],
+  ['olivia', 'Olivia Santana Reis', 'tecnico', 'rpa', 'ativo', 'CE-10015'],
   ['paulo', 'Paulo Vinicius Moreira', 'tecnico', 'clt', 'ativo', 'CE-10016'],
   ['quiteria', 'Quiteria Batista Neves', 'tecnico', 'concursado', 'desativado', 'CE-10017'],
   ['rafael', 'Rafael Monteiro Cunha', 'tecnico', 'concursado', 'ativo', 'CE-10018'],
   ['sandra', 'Sandra Vieira Campos', 'tecnico', 'concursado', 'ativo', 'CE-10019'],
   ['tiago', 'Tiago Carvalho Esteves', 'tecnico', 'clt', 'ativo', 'CE-10020'],
   ['ursula', 'Ursula Medeiros Farias', 'tecnico', 'rpa', 'ativo', 'CE-10021'],
-  ['valter', 'Valter Domingos Peixoto', 'tecnico', 'clt', 'ferias', 'CE-10022'],
+  ['valter', 'Valter Domingos Peixoto', 'tecnico', 'clt', 'ativo', 'CE-10022'],
   ['wanessa', 'Wanessa Pacheco Ramos', 'tecnico', 'rpa', 'ativo', 'CE-10023'],
   ['xavier', 'Xavier Lacerda Siqueira', 'tecnico', 'concursado', 'ativo', 'CE-10024'],
   ['yara', 'Yara Fontenele Duarte', 'tecnico', 'concursado', 'ativo', 'CE-10025'],
@@ -280,26 +280,7 @@ async function seed() {
       }, { upsert: true });
     }
 
-    const restrictions = [
-      ['gabriela', 'ferias', '2026-10-12T00:00:00.000Z', '2026-10-26T23:59:59.999Z', null, 'Férias programadas'],
-      ['henrique', 'ausencia', '2026-10-12T00:00:00.000Z', '2026-10-31T23:59:59.999Z', null, 'Afastamento informado'],
-      ['mariana', 'ferias', '2026-10-05T00:00:00.000Z', '2026-10-19T23:59:59.999Z', null, 'Férias programadas'],
-      ['valter', 'ferias', '2026-10-19T00:00:00.000Z', '2026-11-02T23:59:59.999Z', null, 'Férias programadas'],
-      ['nicolas', 'ausencia', '2026-10-01T00:00:00.000Z', '2026-10-31T23:59:59.999Z', null, 'Afastamento informado'],
-      ['olivia', 'ausencia', '2026-10-15T00:00:00.000Z', '2026-11-15T23:59:59.999Z', null, 'Afastamento informado'],
-    ];
-    // As restrições de demonstração ficam restritas a profissionais fora do efetivo de cobertura.
-    await db.collection('restricoes').deleteMany({
-      profissionalId: { $in: PEOPLE.filter((pessoa) => pessoa[4] === 'ativo').map((pessoa) => identities[pessoa[0]]) },
-    });
-    for (const [slug, tipo, inicio, fim, diaSemana, observacao] of restrictions) {
-      const profissionalId = identities[slug];
-      await db.collection('restricoes').updateOne({ profissionalId, tipo, inicio: date(inicio), fim: date(fim), observacao }, {
-        $setOnInsert: { profissionalId, tipo, inicio: date(inicio), fim: date(fim), diaSemana,
-          observacao, createdAt: ts, updatedAt: ts },
-      }, { upsert: true });
-    }
-    console.log(`Seed concluído: 1 coordenação, ${PEOPLE.length} profissionais, ${setores.length} setores e ${subsetorDocs.length} sub-setores, 2 configurações mensais e ${restrictions.length} restrições.`);
+    console.log(`Seed concluído: 1 coordenação, ${PEOPLE.length} profissionais, ${setores.length} setores e ${subsetorDocs.length} sub-setores e 2 configurações mensais.`);
     console.log('Logins: admin@nurseflow.test e <nome>@nurseflow.test; senhas conforme DEMO_ADMIN_PASSWORD/DEMO_PRO_PASSWORD.');
   } finally {
     await client.close();

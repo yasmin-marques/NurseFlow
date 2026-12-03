@@ -1,5 +1,13 @@
 # NurseFlow
 
+## Acessar aplicação
+
+| Serviço | Endereço |
+| --- | --- |
+| Frontend | [nurseflow-frontend.onrender.com](https://nurseflow-frontend.onrender.com) |
+| API | [nurseflow-api.onrender.com](https://nurseflow-api.onrender.com) |
+| Otimizador | [nurseflow-optimizer.onrender.com](https://nurseflow-optimizer.onrender.com) |
+
 O NurseFlow é um sistema web de apoio à gestão da equipe de enfermagem de um hospital. Ele reúne em um só lugar o cadastro de profissionais e setores, as regras de trabalho, a disponibilidade de cada pessoa e todo o ciclo das escalas de plantão, substituindo controles manuais por informações consistentes e rastreáveis.
 
 A Coordenação define o quantitativo mínimo por setor, as cargas de plantão por vínculo (concursado, CLT e RPA) e os limites de trocas e extras. Com esses dados, o sistema gera a escala mensal automaticamente, respeitando descansos obrigatórios, férias, ausências e indisponibilidades, e aponta as vagas que ficarem sem cobertura. A escala também pode ser montada ou ajustada manualmente, e passa por revisão e validação antes de ser publicada.
