@@ -73,6 +73,15 @@ body {
   height: 100vh;
 }
 
+@media (max-width: 767px) {
+  html,
+  body,
+  #root {
+    height: auto;
+    min-height: 100dvh;
+  }
+}
+
 @keyframes modal-in {
   from {
     opacity: 0;

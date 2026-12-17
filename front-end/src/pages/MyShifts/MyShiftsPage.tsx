@@ -139,7 +139,7 @@ export function MyShiftsPage() {
   }
 
   return (
-    <div className="mx-auto w-full max-w-[1280px] px-5 py-8 sm:px-8">
+    <div className="mx-auto min-h-full w-full max-w-[1280px] px-5 py-8 sm:px-8">
       <header className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-primary">Minha escala</p>

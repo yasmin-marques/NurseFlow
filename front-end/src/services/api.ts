@@ -12,6 +12,7 @@ export const setToken = (token: string | null) =>
     : sessionStorage.removeItem(TOKEN_KEY)
 
 export const UNAUTHORIZED_EVENT = 'nurseflow:unauthorized'
+export const DATA_UPDATED_EVENT = 'nurseflow:data-updated'
 
 export class ApiError extends Error {
   status: number
@@ -80,7 +81,12 @@ async function erroDaResposta(response: Response): Promise<ApiError> {
 export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
   const response = await request(path, init)
   if (!response.ok) throw await erroDaResposta(response)
-  return (await response.json().catch(() => null)) as T
+  const data = (await response.json().catch(() => null)) as T
+  const method = (init.method ?? 'GET').toUpperCase()
+  if (method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS') {
+    window.setTimeout(() => window.dispatchEvent(new Event(DATA_UPDATED_EVENT)), 0)
+  }
+  return data
 }
 
 export async function apiDownload(path: string): Promise<{ blob: Blob; filename: string }> {

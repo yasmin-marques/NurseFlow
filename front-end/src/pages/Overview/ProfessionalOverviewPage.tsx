@@ -41,16 +41,16 @@ function nextShiftMessage(shift: MyShift, now: Date) {
 
 function ShiftDetails({ shift, compact = false }: { shift: MyShift; compact?: boolean }) {
   return (
-    <div className={`flex min-w-0 items-center gap-3 ${compact ? '' : 'text-white'}`}>
+    <div className={`flex min-w-0 items-center gap-3 ${compact ? 'flex-1' : 'text-white'}`}>
       <span className={`flex shrink-0 flex-col items-center justify-center rounded-xl text-center font-semibold ${compact ? 'size-11 bg-neutral text-text' : 'size-14 bg-white/10'}`}>
         <span className="text-base leading-none">{shiftDate(shift, { day: '2-digit' })}</span>
         <span className="mt-1 text-[9px] uppercase leading-none">{shiftDate(shift, { month: 'short' }).replace('.', '')}</span>
       </span>
       <span className="min-w-0 flex-1">
-        <span className={`block truncate text-xs font-semibold ${compact ? 'text-text' : 'text-white'}`}>
+        <span className={`block truncate ${compact ? 'text-sm' : 'text-xs'} font-semibold ${compact ? 'text-text' : 'text-white'}`}>
           {shift.horarioInicio} — {shift.horarioFim}
         </span>
-        <span className={`mt-1 block truncate text-[10px] ${compact ? 'text-text-muted' : 'text-white/75'}`}>
+        <span className={`mt-1 block truncate ${compact ? 'text-xs' : 'text-[10px]'} ${compact ? 'text-text-muted' : 'text-white/75'}`}>
           {shift.setor} · {shift.funcao === 'enfermeiro' ? 'Enfermagem' : 'Técnico'}
         </span>
       </span>
@@ -291,7 +291,7 @@ export function ProfessionalOverviewPage({ userName, onNavigate, onOpenGoogleCal
                 type="button"
                 onClick={() => setSelectedShift(shift)}
                 aria-label={`Abrir detalhes do plantão de ${shiftDate(shift, { day: 'numeric', month: 'long' })} em ${shift.setor}`}
-                className="flex w-full items-center gap-4 py-4 text-left transition-colors hover:bg-neutral/60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+                className="flex w-full items-center gap-4 px-2 py-4 text-left transition-colors hover:bg-neutral/60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
               >
                 <ShiftDetails shift={shift} compact />
                 <span className="hidden shrink-0 text-xs text-text-muted sm:block">

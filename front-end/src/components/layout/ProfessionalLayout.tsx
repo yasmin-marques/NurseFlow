@@ -3,6 +3,7 @@ import logo from '../../assets/logo.png'
 import { NotificationCenter } from './NotificationCenter'
 import { PROFESSIONAL_TABS, type ProfessionalTabId } from './professionalTabs'
 import { getIncomingExchangeCount } from '../../services/my-shifts'
+import { DATA_UPDATED_EVENT } from '../../services/api'
 import { UserAvatar } from '../ui/UserAvatar'
 import { CountBadge } from '../ui/CountBadge'
 
@@ -27,11 +28,16 @@ export function ProfessionalLayout({ activeTab, onNavigate, onProfileClick, onOp
   useEffect(() => {
     refreshCount()
     window.addEventListener('nurseflow:professional-exchanges-updated', refreshCount)
+    window.addEventListener(DATA_UPDATED_EVENT, refreshCount)
     window.addEventListener('focus', refreshCount)
-    return () => { window.removeEventListener('nurseflow:professional-exchanges-updated', refreshCount); window.removeEventListener('focus', refreshCount) }
+    return () => {
+      window.removeEventListener('nurseflow:professional-exchanges-updated', refreshCount)
+      window.removeEventListener(DATA_UPDATED_EVENT, refreshCount)
+      window.removeEventListener('focus', refreshCount)
+    }
   }, [refreshCount])
   return (
-    <div className="flex h-screen w-screen flex-col overflow-hidden bg-page text-text">
+    <div className="flex min-h-dvh w-full flex-col bg-page text-text md:h-dvh md:overflow-hidden">
       <header className="shrink-0 border-b border-border bg-surface">
         <div className="mx-auto flex min-h-18.5 w-full max-w-7xl flex-wrap items-center gap-x-6 gap-y-2 px-5 py-2 sm:px-8">
           <button
@@ -90,7 +96,7 @@ export function ProfessionalLayout({ activeTab, onNavigate, onProfileClick, onOp
           </div>
         </div>
       </header>
-      <main className="min-h-0 flex-1 overflow-y-auto bg-page">{children}</main>
+      <main className="flex-1 bg-page md:min-h-0 md:overflow-y-auto md:overscroll-y-contain">{children}</main>
     </div>
   )
 }

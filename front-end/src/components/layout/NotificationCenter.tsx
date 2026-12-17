@@ -14,6 +14,7 @@ import {
 } from '../../services/notifications'
 import { getNotificationIndicator } from './notificationIndicator'
 import { Drawer } from '../ui/Drawer'
+import { DATA_UPDATED_EVENT } from '../../services/api'
 
 const formatDateTime = new Intl.DateTimeFormat('pt-BR', { dateStyle: 'short', timeStyle: 'short' })
 const formatDate = new Intl.DateTimeFormat('pt-BR', { dateStyle: 'short', timeZone: 'UTC' })
@@ -81,7 +82,11 @@ export function NotificationCenter({ onOpenExchange, onOpenNotifications, includ
   useEffect(() => {
     const onNotificationsUpdated = () => { void reload() }
     window.addEventListener('nurseflow:notifications-updated', onNotificationsUpdated)
-    return () => window.removeEventListener('nurseflow:notifications-updated', onNotificationsUpdated)
+    window.addEventListener(DATA_UPDATED_EVENT, onNotificationsUpdated)
+    return () => {
+      window.removeEventListener('nurseflow:notifications-updated', onNotificationsUpdated)
+      window.removeEventListener(DATA_UPDATED_EVENT, onNotificationsUpdated)
+    }
   }, [reload])
 
   const markRead = async (notification: ScaleNotification) => {
